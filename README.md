@@ -1,6 +1,6 @@
-# Enterprise Portal Backend Template (`Template_Automation_Back`)
+# Travel Management Dashboard Backend
 
-Reference enterprise boilerplate backend providing a turnkey foundation for ZenaTech internal portals. Built on **FastAPI**, **PostgreSQL** (`asyncpg`), **FastMCP**, **Microsoft Entra ID OAuth 2.0**, **PBAC (Permission-Based Access Control)**, and zero-CPU **Server-Sent Events (SSE)**.
+Backend service for the ZenaTech Travel Management internal portal. Built on **FastAPI**, **PostgreSQL** (`asyncpg`), **FastMCP**, **Microsoft Entra ID OAuth 2.0**, **PBAC (Permission-Based Access Control)**, and zero-CPU **Server-Sent Events (SSE)**.
 
 ---
 
@@ -9,7 +9,7 @@ Reference enterprise boilerplate backend providing a turnkey foundation for Zena
 ```mermaid
 flowchart TD
     subgraph ClientLayer [Client Consumers]
-        FrontApp[Template React Frontend :6000]
+        FrontApp[Travel Management Frontend :6000]
         MCPClient[MCP AI Agents & Inspectors]
         ThirdParty[External REST Integrations]
     end
@@ -73,7 +73,7 @@ flowchart TD
 ## Directory Structure
 
 ```text
-Template_Automation_Back/
+internal_portal_travel_management_backend/
 +-- alembic/                    # Database migrations and environment configs
 +-- models/                     # Pydantic v2 domain schemas
 �   +-- rbac_model.py           # User, role, permission models
