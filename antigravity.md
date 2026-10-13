@@ -4,7 +4,7 @@ Use these rules when changing the enterprise backend or its internal portal.
 
 ## Workspace & Stack
 
-- Backend: `internal_portal_administration_backend` (`server.py`, `tools/`, `services/`, `models/`, `postgresql_db/`)
+- Backend: `internal_portal_travel_management_backend` (`server.py`, `tools/`, `services/`, `models/`, `postgresql_db/`)
 - FastAPI routers belong in `tools/`, async business and database logic in `services/`, Pydantic schemas in `models/`, and database helpers in `postgresql_db/database.py`.
 - Keep backend request and response contracts synchronized with frontend `src/types`.
 

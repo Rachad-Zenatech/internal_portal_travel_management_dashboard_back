@@ -9,12 +9,12 @@ Backend service for the ZenaTech Travel Management internal portal. Built on **F
 ```mermaid
 flowchart TD
     subgraph ClientLayer [Client Consumers]
-        FrontApp[Travel Management Frontend :6000]
+        FrontApp[Travel Management Frontend :5178]
         MCPClient[MCP AI Agents & Inspectors]
         ThirdParty[External REST Integrations]
     end
 
-    subgraph APIGateway [FastAPI HTTP Engine :8900]
+    subgraph APIGateway [FastAPI HTTP Engine :8008]
         CORS[CORS & Security Headers Middleware]
         RateLimit[In-Memory Sliding-Window Rate Limiter]
         AuthRouter[Auth & Microsoft SSO Router]
@@ -57,7 +57,7 @@ flowchart TD
 
 | Category | Technology | Description |
 | :--- | :--- | :--- |
-| **Framework & Engine** | [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/) | High-concurrency ASGI web framework running on port `8900` |
+| **Framework & Engine** | [FastAPI](https://fastapi.tiangolo.com/), [Uvicorn](https://www.uvicorn.org/) | High-concurrency ASGI web framework running on port `8008` |
 | **Language** | Python 3.12+ | Strongly typed with Pydantic v2 schemas and async event loops |
 | **Database & Pooling** | [PostgreSQL](https://www.postgresql.org/), [asyncpg](https://github.com/MagicStack/asyncpg) | Direct binary wire protocol, synchronous pool manager `get_pool()`, atomic `UNNEST` batch queries |
 | **Database Migrations**| [Alembic](https://alembic.sqlalchemy.org/) | Declarative schema revision management |
@@ -139,8 +139,8 @@ pip install -r requirements.txt
 
 ### 3. Environment Variables (.env)
 ```env
-PORT=8900
-FRONTEND_URL=http://localhost:6000
+PORT=8008
+FRONTEND_URL=http://localhost:5178
 DATABASE_URL=postgresql://postgres:postgres@localhost:3005/template_portal_dev
 DATABASE_SSL=false
 SESSION_SECRET=your-32-byte-secret-key-goes-here
@@ -152,9 +152,9 @@ GEMINI_API_KEY=your-gemini-api-key
 
 ### 4. Run Development Server
 ```bash
-uvicorn server:app --host 0.0.0.0 --port 8900 --reload
+uvicorn server:app --host 0.0.0.0 --port 8008 --reload
 ```
-Open API docs at `http://localhost:8900/docs`.
+Open API docs at `http://localhost:8008/docs`.
 
 
 ## Local Database (Docker), DataGrip & Migrations

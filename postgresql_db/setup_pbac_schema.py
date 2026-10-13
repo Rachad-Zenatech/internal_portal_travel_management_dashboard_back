@@ -232,6 +232,18 @@ async def setup():
                 settings_json TEXT,
                 updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
             );
+
+            -- Workflow Assignments
+            CREATE TABLE IF NOT EXISTS workflow_assignments (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                user_id UUID REFERENCES users(id) ON DELETE CASCADE,
+                user_ids UUID[],
+                role VARCHAR(100),
+                active BOOLEAN DEFAULT TRUE,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_workflow_assignments_user_id ON workflow_assignments(user_id);
+            CREATE INDEX IF NOT EXISTS idx_workflow_assignments_active ON workflow_assignments(active);
         """)
 
         print("Seeding permission actions...")
@@ -343,7 +355,7 @@ async def setup():
             """, super_admin_role_id)
 
         # Seed Super Admin Users
-        admin_emails_env = os.getenv("INITIAL_SUPER_ADMIN_EMAILS", "admin@example.com")
+        admin_emails_env = os.getenv("INITIAL_SUPER_ADMIN_EMAILS", "admin@zenatech.com")
         admin_emails = [e.strip().lower() for e in admin_emails_env.split(",") if e.strip()]
 
         for email in admin_emails:
