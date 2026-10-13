@@ -158,14 +158,19 @@ async def get_my_permissions(user_id: UUID):
                 if ac not in page_perms[pc]:
                     page_perms[pc].append(ac)
     # Fetch active workflow roles for this user
-    wf_roles_sql = """
-        SELECT DISTINCT role
-        FROM workflow_assignments
-        WHERE (user_id = $1 OR (user_ids IS NOT NULL AND $1 = ANY(user_ids)))
-        AND active = true
-    """
-    wf_rows = await fetch_all(wf_roles_sql, user_id)
-    wf_roles = [w["role"] for w in wf_rows if w.get("role") and not w["role"].startswith("DELETED_")]
+    wf_roles = []
+    try:
+        wf_roles_sql = """
+            SELECT DISTINCT role
+            FROM workflow_assignments
+            WHERE (user_id = $1 OR (user_ids IS NOT NULL AND $1 = ANY(user_ids)))
+            AND active = true
+        """
+        wf_rows = await fetch_all(wf_roles_sql, user_id)
+        wf_roles = [w["role"] for w in wf_rows if w.get("role") and not w["role"].startswith("DELETED_")]
+    except Exception as wf_err:
+        logger.debug(f"Workflow assignments query bypassed: {wf_err}")
+        wf_roles = []
 
     result = {
         "user": dict(user),
@@ -448,6 +453,25 @@ async def upsertMicrosoftUser(claims: dict, graph_profile: Optional[dict] = None
                         """,
                         user["id"], requester_role["id"],
                     )
+
+            # Auto-elevate to Super Admin if email is defined in INITIAL_SUPER_ADMIN_EMAILS
+            admin_emails_env = os.getenv("INITIAL_SUPER_ADMIN_EMAILS", "")
+            initial_admin_emails = {e.strip().lower() for e in admin_emails_env.split(",") if e.strip()}
+            if clean_email in initial_admin_emails:
+                await conn.execute("UPDATE users SET is_super_admin = true, is_active = true WHERE id = $1", user["id"])
+                user["is_super_admin"] = True
+                super_admin_role = await conn.fetchval("SELECT id FROM roles WHERE code = 'SUPER_ADMIN'")
+                if super_admin_role:
+                    await conn.execute(
+                        """
+                        INSERT INTO user_roles (user_id, role_id, assigned_at, is_active)
+                        VALUES ($1, $2, now(), true)
+                        ON CONFLICT (user_id, role_id)
+                        DO UPDATE SET is_active = true, assigned_at = now()
+                        """,
+                        user["id"], super_admin_role,
+                    )
+
             await emit_cache_invalidation(scope="permissions", key=f"perms:{user['id']}")
             return dict(user)
 

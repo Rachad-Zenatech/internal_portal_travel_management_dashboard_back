@@ -27,7 +27,13 @@ security_bearer = HTTPBearer(auto_error=False)
 
 TRUSTED_APPLICATIONS = {
     "admin": {
-        "description": "Zenatech Administration Portal",
+        "description": "Zenatech Travel Management Portal",
+        "allowed_inbound_scopes": {
+            "*",  # Root admin access
+        },
+    },
+    "travel-management": {
+        "description": "Zenatech Travel Management Portal Alias",
         "allowed_inbound_scopes": {
             "*",  # Root admin access
         },
