@@ -133,7 +133,7 @@ CONTENT_SECURITY_POLICY = (
 )
 
 app = FastAPI(
-    title="Portal Administration Template API",
+    title="Travel Management Backend",
     version="1.0.0",
     lifespan=lifespan,
     docs_url="/docs" if _expose_docs else None,
@@ -142,7 +142,7 @@ app = FastAPI(
 )
 
 # MCP server setup
-mcp = FastMCP("Admin Portal MCP Server")
+mcp = FastMCP("Travel Management MCP Server")
 register_mcp_tools(mcp)
 
 
@@ -190,7 +190,7 @@ async def ai_chat(req: ChatRequest, user_id: UUID = Depends(get_current_user_id)
 # --- Basic Endpoints ---
 @app.get("/")
 async def root():
-    return {"status": "running", "service": "Admin Portal Backend Template"}
+    return {"status": "running", "service": "Travel Management Backend"}
 
 @app.get("/health/live", include_in_schema=False)
 async def health_live():
