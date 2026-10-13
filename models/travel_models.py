@@ -352,3 +352,54 @@ class AiAutoBookRequest(BaseModel):
     booked_by_name: str = "Vanessa"
     itinerary_payload: dict
 
+
+# ---------------------------------------------------------------------------
+# 10. Vehicle Library & Seating Capacity Models
+# ---------------------------------------------------------------------------
+class TravelVehicleBase(BaseModel):
+    vehicle_name: str
+    make: str
+    model: str
+    year: int = 2026
+    rental_agency: str = "Hertz"
+    vehicle_class: str = "Luxury Full-Size SUV"
+    license_plate: Optional[str] = None
+    confirmation_code: Optional[str] = None
+    seating_capacity: int = 7
+    cargo_cases_capacity: int = 4
+    assigned_event_id: Optional[UUID] = None
+    assigned_driver: str = "Vanessa"
+    seat_layout: Optional[List[dict]] = []
+    current_passengers: Optional[List[str]] = []
+    daily_rate_usd: float = 220.00
+    total_cost_usd: float = 1100.00
+    status: str = "active_on_road"  # available, reserved, active_on_road, returned
+    notes: Optional[str] = None
+
+
+class TravelVehicleCreate(TravelVehicleBase):
+    pass
+
+
+class TravelVehicleOut(TravelVehicleBase):
+    id: UUID
+    occupied_seats_count: int = 0
+    available_seats_count: int = 7
+    created_at: datetime
+    updated_at: datetime
+
+
+class VehicleSeatAssignmentRequest(BaseModel):
+    passenger_name: str
+    row_number: int
+    seat_position: str
+    action: str = "assign"  # assign or unassign
+
+
+class VehicleLookupRequest(BaseModel):
+    make: str
+    model: Optional[str] = None
+    year: Optional[int] = 2026
+    vin: Optional[str] = None
+
+

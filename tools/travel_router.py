@@ -42,7 +42,13 @@ from models.travel_models import (
     ScraperSyncRequest,
     AiPlannerChatRequest,
     AiAutoBookRequest,
+    TravelVehicleBase,
+    TravelVehicleCreate,
+    TravelVehicleOut,
+    VehicleSeatAssignmentRequest,
+    VehicleLookupRequest,
 )
+from services.vehicle_specs_library import lookup_vehicle_specs
 
 logger = logging.getLogger(__name__)
 
@@ -1337,4 +1343,176 @@ async def ai_planner_auto_book(payload: AiAutoBookRequest):
         "e_ticket": f"ETKT-{uuid4().hex[:10].upper()}",
         "calendar_sync": "Confirmed - invite dispatched to traveler and assistant calendar",
     }
+
+
+# ---------------------------------------------------------------------------
+# 12. Vehicle Library & Seating Capacity Endpoints
+# ---------------------------------------------------------------------------
+@router.get("/vehicles")
+async def list_vehicles(event_id: Optional[UUID] = Query(None)):
+    """
+    Returns all ground transport vehicles in the fleet library with their exact
+    amount of seats, occupancy statistics, and interactive seat map layout.
+    """
+    if event_id:
+        rows = await fetch_all(
+            "SELECT * FROM travel_vehicles WHERE assigned_event_id = $1 ORDER BY seating_capacity DESC",
+            event_id,
+        )
+    else:
+        rows = await fetch_all("SELECT * FROM travel_vehicles ORDER BY seating_capacity DESC")
+
+    results = []
+    for r in rows:
+        item = dict(r)
+        layout = item.get("seat_layout") or []
+        if isinstance(layout, str):
+            try:
+                layout = json.loads(layout)
+            except Exception:
+                layout = []
+
+        # Count occupied seats vs available seats
+        occupied = 0
+        total_seats = int(item.get("seating_capacity") or 5)
+        for row in layout:
+            for s in row.get("seats", []):
+                stype = s.get("type", "")
+                occ = s.get("occupant", "")
+                if occ and occ.lower() not in ["empty", "available", "fold-flat"]:
+                    occupied += 1
+
+        item["occupied_seats_count"] = occupied
+        item["available_seats_count"] = max(0, total_seats - occupied)
+        item["seat_layout"] = layout
+
+        passengers = item.get("current_passengers") or []
+        if isinstance(passengers, str):
+            try:
+                passengers = json.loads(passengers)
+            except Exception:
+                passengers = []
+        item["current_passengers"] = passengers
+
+        results.append(item)
+    return results
+
+
+@router.get("/vehicles/lookup-specs")
+async def lookup_specs(
+    make: str = Query(..., description="Vehicle Make (e.g. Cadillac, Chevrolet, Ford, Mercedes-Benz)"),
+    model: Optional[str] = Query(None, description="Vehicle Model (e.g. Escalade, Suburban, Transit, Sprinter)"),
+    vin: Optional[str] = Query(None, description="Optional 17-digit VIN to decode via free U.S. NHTSA vPIC API"),
+):
+    """
+    Free Vehicle Library Spec Lookup:
+    Queries the built-in corporate fleet catalog and the free U.S. NHTSA vPIC public API.
+    Returns the exact amount of seats, seating layout configuration, and cargo allowance.
+    """
+    return lookup_vehicle_specs(make, model, vin)
+
+
+@router.post("/vehicles", status_code=status.HTTP_201_CREATED)
+async def create_vehicle(payload: TravelVehicleCreate):
+    v_id = uuid4()
+
+    # If seat layout not provided, automatically generate it using the free spec library!
+    layout = payload.seat_layout
+    capacity = payload.seating_capacity
+    if not layout:
+        spec = lookup_vehicle_specs(payload.make, payload.model)
+        layout = spec.get("default_seat_layout", [])
+        capacity = spec.get("amount_of_seats", capacity)
+
+    row = await fetch_one(
+        """
+        INSERT INTO travel_vehicles (
+            id, vehicle_name, make, model, year, rental_agency, vehicle_class,
+            license_plate, confirmation_code, seating_capacity, cargo_cases_capacity,
+            assigned_event_id, assigned_driver, seat_layout, current_passengers,
+            daily_rate_usd, total_cost_usd, status, notes
+        ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+        ) RETURNING *
+        """,
+        v_id,
+        payload.vehicle_name,
+        payload.make,
+        payload.model,
+        payload.year,
+        payload.rental_agency,
+        payload.vehicle_class,
+        payload.license_plate,
+        payload.confirmation_code,
+        capacity,
+        payload.cargo_cases_capacity,
+        payload.assigned_event_id,
+        payload.assigned_driver,
+        json.dumps(layout, default=str),
+        json.dumps(payload.current_passengers or [], default=str),
+        payload.daily_rate_usd,
+        payload.total_cost_usd,
+        payload.status,
+        payload.notes,
+    )
+    return dict(row)
+
+
+@router.put("/vehicles/{vehicle_id}/assign-seat")
+async def assign_vehicle_seat(vehicle_id: UUID, payload: VehicleSeatAssignmentRequest):
+    """
+    Assigns or unassigns a passenger from the 20-30 weekly travel roster to an exact seat
+    inside the vehicle's seating layout.
+    """
+    veh = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found in library")
+
+    layout = veh.get("seat_layout") or []
+    if isinstance(layout, str):
+        layout = json.loads(layout)
+
+    passengers = veh.get("current_passengers") or []
+    if isinstance(passengers, str):
+        passengers = json.loads(passengers)
+
+    # Locate and update the seat
+    updated = False
+    for row in layout:
+        if row.get("row") == payload.row_number:
+            for s in row.get("seats", []):
+                if s.get("position") == payload.seat_position:
+                    if payload.action == "assign":
+                        s["occupant"] = payload.passenger_name
+                        if payload.passenger_name not in passengers:
+                            passengers.append(payload.passenger_name)
+                    else:
+                        s["occupant"] = "Available"
+                        passengers = [p for p in passengers if p != payload.passenger_name]
+                    updated = True
+                    break
+
+    await execute(
+        """
+        UPDATE travel_vehicles
+        SET seat_layout = $2, current_passengers = $3, updated_at = NOW()
+        WHERE id = $1
+        """,
+        vehicle_id,
+        json.dumps(layout, default=str),
+        json.dumps(passengers, default=str),
+    )
+
+    updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    return {
+        "status": "success",
+        "message": f"Successfully updated seat {payload.seat_position} in {veh['vehicle_name']}",
+        "vehicle": dict(updated_row),
+    }
+
+
+@router.delete("/vehicles/{vehicle_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_vehicle(vehicle_id: UUID):
+    await execute("DELETE FROM travel_vehicles WHERE id = $1", vehicle_id)
+
 
