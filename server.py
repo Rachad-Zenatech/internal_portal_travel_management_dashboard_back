@@ -42,6 +42,7 @@ from tools.notification_router import notification_router
 from tools.observability import router as observability_router
 from tools.log_router import router as log_router
 from tools.graph_router import router as graph_router
+from tools.travel_router import router as travel_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, ask_gemini, ask_gemini_stream, sync_mcp_tools_to_vector_db
@@ -69,8 +70,10 @@ async def lifespan(app: FastAPI):
         await create_pool()
         # Ensure schema tables exist
         try:
-            from postgresql_db.setup_pbac_schema import setup as setup_schema
-            # Non-blocking schema initialization check
+            from postgresql_db.setup_travel_schema import setup as setup_travel_schema
+            await setup_travel_schema()
+            from postgresql_db.setup_executive_and_ai_schema import setup_executive_and_ai_schema
+            await setup_executive_and_ai_schema()
         except Exception as schema_err:
             logger.warning(f"Schema verification note: {schema_err}")
     except Exception:
@@ -249,6 +252,7 @@ app.include_router(notification_router, prefix="/api", tags=["Notifications"], d
 app.include_router(log_router, prefix="/api", tags=["Logs"])
 app.include_router(observability_router, prefix="/api", tags=["Observability"])
 app.include_router(graph_router, prefix="/api", tags=["Microsoft Graph"], dependencies=authenticated)
+app.include_router(travel_router)
 
 
 # --- Session Middleware ---

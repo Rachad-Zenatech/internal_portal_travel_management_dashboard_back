@@ -1,0 +1,354 @@
+from datetime import date, datetime
+from typing import List, Optional
+from uuid import UUID
+from pydantic import BaseModel, Field
+
+
+# ---------------------------------------------------------------------------
+# 1. Travel Events & Attendees ("Who is going")
+# ---------------------------------------------------------------------------
+class EventAttendeeBase(BaseModel):
+    user_id: Optional[UUID] = None
+    attendee_name: str
+    attendee_email: str
+    role_in_event: str = "Lead Drone Pilot"  # Pilot, Avionics Tech, Safety Marshal, Team Lead, Observer
+    attendance_status: str = "confirmed"    # confirmed, tentative, declined
+    flight_details: Optional[str] = None
+    lodging_details: Optional[str] = None
+    stipend_amount: float = 0.0
+    special_luggage_assigned: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class EventAttendeeCreate(EventAttendeeBase):
+    pass
+
+
+class EventAttendeeOut(EventAttendeeBase):
+    id: UUID
+    event_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class TravelEventBase(BaseModel):
+    title: str
+    event_type: str = "drone_combat"  # drone_combat, fpv_play_fight, conference, flight_test, exhibition
+    location: str
+    venue: Optional[str] = None
+    start_date: date
+    end_date: date
+    coordinator_name: Optional[str] = None
+    coordinator_email: Optional[str] = None
+    status: str = "planning"  # planning, confirmed, ongoing, completed, cancelled
+    description: Optional[str] = None
+
+
+class TravelEventCreate(TravelEventBase):
+    attendees: Optional[List[EventAttendeeCreate]] = []
+
+
+class TravelEventOut(TravelEventBase):
+    id: UUID
+    attendees_count: int = 0
+    total_budget_allocated: float = 0.0
+    total_budget_spent: float = 0.0
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# 2. Travel Budgets & Line Items ("Budgeting")
+# ---------------------------------------------------------------------------
+class BudgetLineItemBase(BaseModel):
+    category: str  # Flights, Lodging, User Stipends, Drone Special Luggage, Special Coverage, Meals, Play-Fight Gear
+    description: str
+    estimated_amount: float = 0.0
+    actual_amount: float = 0.0
+    vendor: Optional[str] = None
+    status: str = "planned"  # planned, committed, paid, reimbursed
+    receipt_url: Optional[str] = None
+
+
+class BudgetLineItemCreate(BudgetLineItemBase):
+    pass
+
+
+class BudgetLineItemOut(BudgetLineItemBase):
+    id: UUID
+    budget_id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+class TravelBudgetBase(BaseModel):
+    event_id: Optional[UUID] = None
+    title: str
+    department: str = "Aviation & Robotics"
+    fiscal_year: str = "2026"
+    total_allocated: float = 0.0
+    currency: str = "USD"
+    status: str = "approved"  # draft, submitted, approved, closed
+    notes: Optional[str] = None
+
+
+class TravelBudgetCreate(TravelBudgetBase):
+    line_items: Optional[List[BudgetLineItemCreate]] = []
+
+
+class TravelBudgetOut(TravelBudgetBase):
+    id: UUID
+    total_spent: float = 0.0
+    remaining_balance: float = 0.0
+    event_title: Optional[str] = None
+    line_items: List[BudgetLineItemOut] = []
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# 3. Traveler Stipend ("User stiphen for who")
+# ---------------------------------------------------------------------------
+class TravelerStipendBase(BaseModel):
+    event_id: Optional[UUID] = None
+    user_id: Optional[UUID] = None
+    recipient_name: str
+    recipient_email: str
+    daily_rate: float = 75.00
+    total_days: int = 1
+    total_amount: float = 75.00
+    currency: str = "USD"
+    destination_tier: str = "Tier 1 - High Cost Metro"
+    payment_method: str = "direct_deposit"  # direct_deposit, corporate_card, cash_advance
+    status: str = "approved"  # pending, approved, disbursed, settled
+    disbursed_at: Optional[datetime] = None
+    notes: Optional[str] = None
+
+
+class TravelerStipendCreate(TravelerStipendBase):
+    pass
+
+
+class TravelerStipendOut(TravelerStipendBase):
+    id: UUID
+    event_title: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# 4. Special Coverage & Insurance ("Special civerage")
+# ---------------------------------------------------------------------------
+class SpecialCoverageBase(BaseModel):
+    event_id: Optional[UUID] = None
+    policy_title: str
+    coverage_type: str = "play_fight_arena_liability"  # drone_hull_crash, play_fight_arena_liability, lipo_hazmat_in_transit, international_cargo_theft
+    insurer_name: str = "SkyGuard Aero Underwriters"
+    policy_number: str
+    coverage_limit: float = 100000.00
+    deductible: float = 500.00
+    premium_paid: float = 1200.00
+    currency: str = "USD"
+    start_date: date
+    end_date: date
+    status: str = "active"  # active, pending_bind, expired, claimed
+    emergency_claims_contact: Optional[str] = None
+    policy_certificate_url: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class SpecialCoverageCreate(SpecialCoverageBase):
+    pass
+
+
+class SpecialCoverageOut(SpecialCoverageBase):
+    id: UUID
+    event_title: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# 5. Drone Combat Gear ("Stuff for play fight for drones")
+# ---------------------------------------------------------------------------
+class DroneCombatGearBase(BaseModel):
+    event_id: Optional[UUID] = None
+    name: str
+    gear_category: str = "combat_drone"  # combat_drone, fpv_equipment, arena_protective_gear, radio_telemetry, hit_sensor_combat_kit, lipo_battery_bank, pit_repair_tools
+    model_sku: Optional[str] = None
+    serial_number: Optional[str] = None
+    quantity: int = 1
+    combat_readiness_status: str = "combat_ready"  # combat_ready, needs_prop_replacement, undergoing_repair, spare_reserve
+    weight_kg: float = 0.85
+    is_hazmat_battery: bool = False
+    lipo_wh_rating: float = 0.0
+    assigned_pilot_or_custodian: Optional[str] = None
+    luggage_manifest_id: Optional[UUID] = None
+    notes: Optional[str] = None
+
+
+class DroneCombatGearCreate(DroneCombatGearBase):
+    pass
+
+
+class DroneCombatGearOut(DroneCombatGearBase):
+    id: UUID
+    event_title: Optional[str] = None
+    case_code: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# 6. Special Luggage Manifests ("Special luggage")
+# ---------------------------------------------------------------------------
+class SpecialLuggageManifestBase(BaseModel):
+    event_id: Optional[UUID] = None
+    case_code: str  # PELICAN-AIR-1615-01
+    case_name: str
+    luggage_classification: str = "oversized_hard_case"  # oversized_hard_case, lipo_fireproof_vault, precision_optics_trunk, arena_hardware_crate
+    carrier_airline: Optional[str] = "Delta Air Lines"
+    baggage_tag_number: Optional[str] = None
+    tracking_number: Optional[str] = None
+    dimensions_cm: Optional[str] = "75 x 48 x 32"
+    gross_weight_kg: float = 22.5
+    max_airline_allowance_kg: float = 23.0
+    excess_baggage_fee: float = 0.0
+    iata_lipo_compliant: bool = True
+    carnet_customs_declaration: Optional[str] = None
+    custodian_name: str
+    custodian_email: Optional[str] = None
+    status: str = "packed"  # packed, checked_in, in_transit, customs_inspected, delivered_at_venue, returned
+    handling_instructions: Optional[str] = None
+
+
+class SpecialLuggageManifestCreate(SpecialLuggageManifestBase):
+    pass
+
+
+class SpecialLuggageManifestOut(SpecialLuggageManifestBase):
+    id: UUID
+    event_title: Optional[str] = None
+    item_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# 7. Executive Profiles & Loyalty Programs
+# ---------------------------------------------------------------------------
+class LoyaltyProgramBase(BaseModel):
+    program_name: str
+    account_number: str
+    tier_status: str
+    points_balance: float = 0
+    perks_summary: Optional[str] = None
+
+
+class LoyaltyProgramCreate(LoyaltyProgramBase):
+    executive_id: UUID
+
+
+class LoyaltyProgramOut(LoyaltyProgramBase):
+    id: UUID
+    executive_id: UUID
+    created_at: datetime
+
+
+class ExecutiveProfileBase(BaseModel):
+    name: str
+    email: str
+    title: str
+    assigned_ea_name: str = "Vanessa"
+    assigned_ea_email: str = "vanessa@zenatech.com"
+    preferred_airlines: Optional[str] = "Air Canada, Delta, United"
+    preferred_seat_class: Optional[str] = "Business / First (Row 1-3, Aisle)"
+    preferred_hotel_chains: Optional[str] = "Marriott Bonvoy, Four Seasons, Ritz-Carlton"
+    preferred_car_rental: Optional[str] = "Hertz President Circle (Full Size SUV / Premium)"
+    home_time_zone: Optional[str] = "America/Toronto"
+    notes: Optional[str] = None
+
+
+class ExecutiveProfileCreate(ExecutiveProfileBase):
+    loyalty_programs: Optional[List[LoyaltyProgramBase]] = []
+
+
+class ExecutiveProfileOut(ExecutiveProfileBase):
+    id: UUID
+    loyalty_programs: List[LoyaltyProgramOut] = []
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# 8. Travel Bookings (Live Itineraries, Scraped & Central Dispatch)
+# ---------------------------------------------------------------------------
+class TravelBookingBase(BaseModel):
+    traveler_name: str
+    traveler_email: str
+    booked_by_name: str = "Vanessa"
+    booked_by_role: str = "Executive Assistant"
+    booking_reference: str
+    carrier_airline: str = "Air Canada"
+    flight_numbers: str
+    hotel_name: Optional[str] = None
+    car_rental_details: Optional[str] = None
+    origin_city: str
+    destination_city: str
+    departure_date: datetime
+    return_date: datetime
+    seat_assignment: Optional[str] = "1B (Business)"
+    total_cost: float = 0.0
+    currency: str = "USD"
+    booking_source: str = "air_canada_scraper"  # air_canada_scraper, ai_assistant, central_travel_dept
+    status: str = "confirmed"  # confirmed, ticketed, in_flight, completed, cancelled
+    sync_status: str = "synced_live"  # synced_live, scraper_queued, manual
+    has_schedule_conflict: bool = False
+    conflict_details: Optional[str] = None
+    time_zone_departure: str = "America/Toronto"
+    time_zone_destination: str = "America/Los_Angeles"
+    requires_drone_luggage: bool = False
+    pelican_case_tag: Optional[str] = None
+    raw_scraped_data: Optional[dict] = None
+
+
+class TravelBookingCreate(TravelBookingBase):
+    pass
+
+
+class TravelBookingOut(TravelBookingBase):
+    id: UUID
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# 9. Screen Scraper & AI Chat Request Payloads
+# ---------------------------------------------------------------------------
+class ScraperSyncRequest(BaseModel):
+    carrier: str = "Air Canada"
+    booking_reference: str
+    initiated_by: str = "Vanessa"
+    raw_text_or_html: Optional[str] = None
+    passenger_name: Optional[str] = "CEO (Michael Vance)"
+    target_url: Optional[str] = None
+
+
+class AiPlannerChatRequest(BaseModel):
+    conversation_id: Optional[UUID] = None
+    assistant_name: str = "Vanessa"
+    executive_target: str = "CEO (Michael Vance)"
+    message_text: str
+    destination: Optional[str] = None
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    budget_cap: Optional[float] = 5000.0
+
+
+class AiAutoBookRequest(BaseModel):
+    conversation_id: Optional[UUID] = None
+    traveler_name: str = "CEO (Michael Vance)"
+    traveler_email: str = "ceo@zenatech.com"
+    booked_by_name: str = "Vanessa"
+    itinerary_payload: dict
+
