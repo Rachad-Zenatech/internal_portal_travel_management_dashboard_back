@@ -457,9 +457,13 @@ async def upsertMicrosoftUser(claims: dict, graph_profile: Optional[dict] = None
             # Auto-elevate to Super Admin if email is defined in INITIAL_SUPER_ADMIN_EMAILS
             admin_emails_env = os.getenv("INITIAL_SUPER_ADMIN_EMAILS", "")
             initial_admin_emails = {e.strip().lower() for e in admin_emails_env.split(",") if e.strip()}
-            if clean_email in initial_admin_emails:
-                await conn.execute("UPDATE users SET is_super_admin = true, is_active = true WHERE id = $1", user["id"])
-                user["is_super_admin"] = True
+            if clean_email.lower() in initial_admin_emails:
+                updated_user = await conn.fetchrow(
+                    "UPDATE users SET is_super_admin = true, is_active = true WHERE id = $1 RETURNING *",
+                    user["id"],
+                )
+                if updated_user:
+                    user = updated_user
                 super_admin_role = await conn.fetchval("SELECT id FROM roles WHERE code = 'SUPER_ADMIN'")
                 if super_admin_role:
                     await conn.execute(
