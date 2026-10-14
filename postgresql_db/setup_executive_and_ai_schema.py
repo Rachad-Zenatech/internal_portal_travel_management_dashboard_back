@@ -211,6 +211,18 @@ BEGIN
             time_zone_departure, time_zone_destination, requires_drone_luggage, pelican_case_tag
         ) VALUES
         -- CEO Trip booked via Air Canada screen scrape by Vanessa
+        ('Rachad Quintyne', 'rachad.quintyne@zenatech.com', 'Vanessa', 'Executive Assistant', 'AC-849205',
+         'Air Canada', 'AC 185 (YYZ -> LAS) Direct', 'Bellagio Luxury Suite 208', 'Hertz President Circle - Suburban',
+         'Toronto (YYZ)', 'Las Vegas (LAS)', NOW() + INTERVAL '2 days', NOW() + INTERVAL '6 days',
+         '2B (Business)', 1850.00, 'USD', 'air_canada_scraper', 'confirmed', 'synced_live',
+         'America/Toronto', 'America/Los_Angeles', TRUE, 'PELICAN-AIR-COMBAT-01'),
+
+        ('Alvin Tsang', 'alvin.tsang@zenatech.com', 'Vanessa', 'Executive Assistant', 'AC-849206',
+         'Air Canada', 'AC 185 (YYZ -> LAS) Direct', 'Bellagio Luxury Suite 209', 'Hertz President Circle - Escalade',
+         'Toronto (YYZ)', 'Las Vegas (LAS)', NOW() + INTERVAL '2 days', NOW() + INTERVAL '6 days',
+         '2C (Business)', 1850.00, 'USD', 'air_canada_scraper', 'confirmed', 'synced_live',
+         'America/Toronto', 'America/Los_Angeles', TRUE, 'PELICAN-AIR-COMBAT-02'),
+
         ('CEO (Michael Vance)', 'ceo@zenatech.com', 'Vanessa', 'Executive Assistant to CEO', 'AC-849201',
          'Air Canada', 'AC 185 (YYZ -> LAS) Direct', 'Bellagio Luxury Suite 204', 'Hertz President Circle - Escalade',
          'Toronto (YYZ)', 'Las Vegas (LAS)', NOW() + INTERVAL '2 days', NOW() + INTERVAL '6 days',
@@ -368,12 +380,39 @@ Here are the selected premium options:',
 END $$;
 """
 
+async def sync_executives_from_database(conn):
+    """
+    Dynamically synchronizes executive profiles from the users table in PostgreSQL.
+    Staff members, employees, and executive positions originate directly from the database table 
+    (populated via Microsoft Entra ID / Microsoft Graph SSO), NOT hard-coded in Python scripts.
+    """
+    await conn.execute("""
+        INSERT INTO executive_profiles (
+            name, email, title, home_time_zone, updated_at
+        )
+        SELECT 
+            u.full_name,
+            u.email,
+            COALESCE(u.job_title, 'Staff Member'),
+            'America/Toronto',
+            NOW()
+        FROM users u
+        WHERE u.email IS NOT NULL AND u.full_name IS NOT NULL
+        ON CONFLICT (email) DO UPDATE SET
+            name = EXCLUDED.name,
+            title = COALESCE(EXCLUDED.title, executive_profiles.title),
+            updated_at = NOW();
+    """)
+    logger.info("Synchronized executive profiles dynamically from the users table in PostgreSQL.")
+
+
 async def setup_executive_and_ai_schema():
     logger.info("Initializing Executive, AI Travel Planner & Air Canada Scraper Schema on PostgreSQL...")
     pool = get_pool()
     async with pool.acquire() as conn:
         await conn.execute(UPGRADE_SQL)
         await conn.execute(SEED_DATA_SQL)
+        await sync_executives_from_database(conn)
     logger.info("Executive, AI Travel Planner & Scraper schema initialized successfully!")
 
 if __name__ == "__main__":

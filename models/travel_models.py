@@ -379,6 +379,12 @@ class TravelVehicleBase(BaseModel):
     event_location: Optional[str] = None
     event_start_date: Optional[str] = None
     event_end_date: Optional[str] = None
+    departure_status: Optional[str] = "idle"  # idle, loading_up, leaving_soon, en_route, arrived, cancelled
+    departure_location: Optional[str] = None
+    departure_time: Optional[str] = None
+    departure_message: Optional[str] = None
+    departure_updated_at: Optional[datetime] = None
+    departure_updated_by: Optional[str] = None
 
 
 class TravelVehicleCreate(TravelVehicleBase):
@@ -398,6 +404,27 @@ class VehicleSeatAssignmentRequest(BaseModel):
     row_number: int
     seat_position: str
     action: str = "assign"  # assign or unassign
+
+
+class VehicleDepartureBroadcastRequest(BaseModel):
+    departure_status: str = "loading_up"  # loading_up, leaving_soon, en_route, arrived, cancelled
+    departure_location: Optional[str] = None
+    departure_time: Optional[str] = None
+    message: Optional[str] = None
+    broadcaster_name: Optional[str] = None
+    broadcaster_email: Optional[str] = None
+
+
+class VehicleCheckInRequest(BaseModel):
+    passenger_name: str
+    passenger_email: Optional[str] = None
+    seat_position: Optional[str] = None
+    row_number: Optional[int] = None
+    action: str = "check_in"  # check_in or check_out
+
+
+class VehicleDriverAssignRequest(BaseModel):
+    assigned_driver: str
 
 
 class VehicleLookupRequest(BaseModel):

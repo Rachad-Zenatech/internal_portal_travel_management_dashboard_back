@@ -83,6 +83,8 @@ async def lifespan(app: FastAPI):
             await setup_receipts_schema()
             from postgresql_db.setup_flight_schema import setup as setup_flight_schema
             await setup_flight_schema()
+            from postgresql_db.notifications_schema import ensure_notifications_schema
+            await ensure_notifications_schema()
         except Exception as schema_err:
             logger.warning(f"Schema verification note: {schema_err}")
     except Exception:
