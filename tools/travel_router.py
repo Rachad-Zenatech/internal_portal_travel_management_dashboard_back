@@ -54,6 +54,7 @@ from models.travel_models import (
     VehicleDepartureBroadcastRequest,
     VehicleCheckInRequest,
     VehicleLookupRequest,
+    VehicleDriverAssignRequest,
     EventScheduleItemCreate,
     EventScheduleItemOut,
 )
@@ -1720,6 +1721,28 @@ async def create_vehicle(payload: TravelVehicleCreate):
         layout = spec.get("default_seat_layout", [])
         capacity = spec.get("amount_of_seats", capacity)
 
+    passengers = payload.current_passengers or []
+    if isinstance(passengers, str):
+        try:
+            passengers = json.loads(passengers)
+        except Exception:
+            passengers = []
+
+    # If assigned_driver is provided, synchronize the Driver seat (1A) in the seat layout
+    driver_name = (payload.assigned_driver or "").strip()
+    if driver_name and driver_name.lower() not in ["unassigned", "unassigned driver", "available"]:
+        driver_seat_assigned = False
+        for row in layout:
+            for s in row.get("seats", []):
+                if s.get("type") == "driver" or s.get("position") == "1A":
+                    s["occupant"] = driver_name
+                    driver_seat_assigned = True
+                    break
+            if driver_seat_assigned:
+                break
+        if driver_name not in passengers:
+            passengers.append(driver_name)
+
     row = await fetch_one(
         """
         INSERT INTO travel_vehicles (
@@ -1745,7 +1768,7 @@ async def create_vehicle(payload: TravelVehicleCreate):
         payload.assigned_event_id,
         payload.assigned_driver,
         json.dumps(layout, default=str),
-        json.dumps(payload.current_passengers or [], default=str),
+        json.dumps(passengers, default=str),
         payload.daily_rate_usd,
         payload.total_cost_usd,
         payload.status,
@@ -1754,11 +1777,72 @@ async def create_vehicle(payload: TravelVehicleCreate):
     return dict(row)
 
 
+@router.put("/vehicles/{vehicle_id}/assign-driver")
+async def update_vehicle_driver(vehicle_id: UUID, payload: VehicleDriverAssignRequest):
+    """
+    Directly assigns or reassigns the primary driver of a vehicle.
+    Synchronizes seat 1A (type == 'driver') in the vehicle seat layout and current passengers.
+    """
+    veh = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found in library")
+
+    layout = veh.get("seat_layout") or []
+    if isinstance(layout, str):
+        try:
+            layout = json.loads(layout)
+        except Exception:
+            layout = []
+
+    passengers = veh.get("current_passengers") or []
+    if isinstance(passengers, str):
+        try:
+            passengers = json.loads(passengers)
+        except Exception:
+            passengers = []
+
+    old_driver = veh.get("assigned_driver")
+    new_driver = payload.assigned_driver.strip()
+
+    # Update driver seat in layout
+    for row in layout:
+        for s in row.get("seats", []):
+            if s.get("type") == "driver" or s.get("position") == "1A":
+                s["occupant"] = new_driver if new_driver and new_driver.lower() not in ["unassigned", "unassigned driver", "available"] else "Available"
+                break
+
+    # Update passengers list
+    if old_driver and old_driver in passengers:
+        passengers.remove(old_driver)
+    if new_driver and new_driver.lower() not in ["unassigned", "unassigned driver", "available"]:
+        if new_driver not in passengers:
+            passengers.append(new_driver)
+
+    await execute(
+        """
+        UPDATE travel_vehicles
+        SET assigned_driver = $2, seat_layout = $3, current_passengers = $4, updated_at = NOW()
+        WHERE id = $1
+        """,
+        vehicle_id,
+        new_driver,
+        json.dumps(layout, default=str),
+        json.dumps(passengers, default=str),
+    )
+
+    updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    return {
+        "status": "success",
+        "message": f"Successfully updated driver for {veh['vehicle_name']} to '{new_driver}'",
+        "vehicle": dict(updated_row),
+    }
+
+
 @router.put("/vehicles/{vehicle_id}/assign-seat")
 async def assign_vehicle_seat(vehicle_id: UUID, payload: VehicleSeatAssignmentRequest):
     """
     Assigns or unassigns a passenger from the 20-30 weekly travel roster to an exact seat
-    inside the vehicle's seating layout.
+    inside the vehicle's seating layout. If the seat is the driver seat (1A), also updates assigned_driver!
     """
     veh = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
     if not veh:
@@ -1774,6 +1858,7 @@ async def assign_vehicle_seat(vehicle_id: UUID, payload: VehicleSeatAssignmentRe
 
     # Locate and update the seat
     updated = False
+    driver_to_update = None
     for row in layout:
         if row.get("row") == payload.row_number:
             for s in row.get("seats", []):
@@ -1782,22 +1867,39 @@ async def assign_vehicle_seat(vehicle_id: UUID, payload: VehicleSeatAssignmentRe
                         s["occupant"] = payload.passenger_name
                         if payload.passenger_name not in passengers:
                             passengers.append(payload.passenger_name)
+                        if s.get("type") == "driver" or s.get("position") == "1A":
+                            driver_to_update = payload.passenger_name
                     else:
                         s["occupant"] = "Available"
                         passengers = [p for p in passengers if p != payload.passenger_name]
+                        if s.get("type") == "driver" or s.get("position") == "1A":
+                            driver_to_update = "Unassigned Driver"
                     updated = True
                     break
 
-    await execute(
-        """
-        UPDATE travel_vehicles
-        SET seat_layout = $2, current_passengers = $3, updated_at = NOW()
-        WHERE id = $1
-        """,
-        vehicle_id,
-        json.dumps(layout, default=str),
-        json.dumps(passengers, default=str),
-    )
+    if driver_to_update:
+        await execute(
+            """
+            UPDATE travel_vehicles
+            SET seat_layout = $2, current_passengers = $3, assigned_driver = $4, updated_at = NOW()
+            WHERE id = $1
+            """,
+            vehicle_id,
+            json.dumps(layout, default=str),
+            json.dumps(passengers, default=str),
+            driver_to_update,
+        )
+    else:
+        await execute(
+            """
+            UPDATE travel_vehicles
+            SET seat_layout = $2, current_passengers = $3, updated_at = NOW()
+            WHERE id = $1
+            """,
+            vehicle_id,
+            json.dumps(layout, default=str),
+            json.dumps(passengers, default=str),
+        )
 
     updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
     return {

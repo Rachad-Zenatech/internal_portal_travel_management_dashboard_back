@@ -423,6 +423,10 @@ class VehicleCheckInRequest(BaseModel):
     action: str = "check_in"  # check_in or check_out
 
 
+class VehicleDriverAssignRequest(BaseModel):
+    assigned_driver: str
+
+
 class VehicleLookupRequest(BaseModel):
     make: str
     model: Optional[str] = None
