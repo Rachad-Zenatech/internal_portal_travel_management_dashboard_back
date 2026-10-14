@@ -57,7 +57,7 @@ from models.travel_models import (
     EventScheduleItemCreate,
     EventScheduleItemOut,
 )
-from services.vehicle_specs_library import lookup_vehicle_specs
+from services.vehicle_specs_library import lookup_vehicle_specs, query_nhtsa_make_models
 from services.notification_service import create_notification
 from models.notification_model import NotificationCreate
 
@@ -1541,6 +1541,25 @@ async def list_vehicles(
 
         results.append(item)
     return results
+
+
+@router.get("/vehicles/models")
+async def get_models_for_make(
+    make: str = Query(..., description="Vehicle Make (e.g. Chevrolet, Ford, Cadillac)"),
+):
+    """
+    Returns registered vehicle models for a given Make via NHTSA vPIC database.
+    """
+    raw_models = query_nhtsa_make_models(make)
+    names = []
+    seen = set()
+    for m in raw_models:
+        name = m.get("Model_Name", "").strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            names.append(name)
+    names.sort()
+    return names[:80]
 
 
 @router.get("/vehicles/lookup-specs")
