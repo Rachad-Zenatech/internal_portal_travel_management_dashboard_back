@@ -206,7 +206,9 @@ BEGIN
         (v_event_id, 'Alex Rivera', 'alex.rivera@zenatech.com', 'Lead Combat Pilot', 'confirmed', 'Delta DL 1420 (JFK -> LAS)', 'Bellagio Luxury Suite 204', 450.00, 'PELICAN-AIR-COMBAT-01', 'Primary tournament dogfight pilot. Top seed.'),
         (v_event_id, 'Elena Rostova', 'elena.rostova@zenatech.com', 'Avionics & Telemetry Engineer', 'confirmed', 'Delta DL 1420 (JFK -> LAS)', 'Bellagio Deluxe Twin 206', 450.00, 'LIPO-VAULT-HAZMAT-01', 'Manages 5.8GHz telemetry and Rapid Lipo recharge station.'),
         (v_event_id, 'Tariq Al-Mansoor', 'tariq.mansoor@zenatech.com', 'Pit Safety Officer & Arena Marshal', 'confirmed', 'United UA 884 (ORD -> LAS)', 'Bellagio Deluxe Twin 206', 450.00, 'ARENA-PITS-CRATE-01', 'Oversees Kevlar safety enclosure and emergency kill switch.'),
-        (v_event_id, 'Samantha Drake', 'sam.drake@zenatech.com', 'Drone Combat Tactician / Co-Pilot', 'tentative', 'Pending flight reservation', 'Bellagio Standard 210', 375.00, 'FPV-OPTICS-CASE-01', 'Tactical observer and backup drone dogfight pilot.');
+        (v_event_id, 'Samantha Drake', 'sam.drake@zenatech.com', 'Drone Combat Tactician / Co-Pilot', 'tentative', 'Pending flight reservation', 'Bellagio Standard 210', 375.00, 'FPV-OPTICS-CASE-01', 'Tactical observer and backup drone dogfight pilot.'),
+        (v_event_id, 'Rachad Quintyne', 'rachad.quintyne@zenatech.com', 'Lead Architect & Core Systems', 'confirmed', 'Air Canada AC 185 (YYZ -> LAS) Direct', 'Bellagio Luxury Suite 208', 450.00, 'PELICAN-AIR-COMBAT-01', 'Core technical lead & expedition participant.'),
+        (v_event_id, 'Alvin Tsang', 'alvin.tsang@zenatech.com', 'Engineering Lead & Systems Automation', 'confirmed', 'Air Canada AC 185 (YYZ -> LAS) Direct', 'Bellagio Luxury Suite 209', 450.00, 'PELICAN-AIR-COMBAT-02', 'Systems automation lead & expedition participant.');
 
         -- Insert Budget
         INSERT INTO travel_budgets (
@@ -243,7 +245,9 @@ BEGIN
         (v_event_id, 'Alex Rivera', 'alex.rivera@zenatech.com', 90.00, 5, 450.00, 'Tier 1 - High Cost Metro', 'direct_deposit', 'disbursed', NOW() - INTERVAL '1 day', 'Lead Pilot per-diem stipend disbursed via Payroll Direct Deposit.'),
         (v_event_id, 'Elena Rostova', 'elena.rostova@zenatech.com', 90.00, 5, 450.00, 'Tier 1 - High Cost Metro', 'direct_deposit', 'disbursed', NOW() - INTERVAL '1 day', 'Avionics engineer food and local incidental allowance.'),
         (v_event_id, 'Tariq Al-Mansoor', 'tariq.mansoor@zenatech.com', 90.00, 5, 450.00, 'Tier 1 - High Cost Metro', 'direct_deposit', 'disbursed', NOW() - INTERVAL '1 day', 'Pit safety marshal stipend.'),
-        (v_event_id, 'Samantha Drake', 'sam.drake@zenatech.com', 75.00, 5, 375.00, 'Tier 1 - High Cost Metro', 'corporate_card', 'approved', NULL, 'Backup pilot incidental stipend authorized on Corporate Amex.');
+        (v_event_id, 'Samantha Drake', 'sam.drake@zenatech.com', 75.00, 5, 375.00, 'Tier 1 - High Cost Metro', 'corporate_card', 'approved', NULL, 'Backup pilot incidental stipend authorized on Corporate Amex.'),
+        (v_event_id, 'Rachad Quintyne', 'rachad.quintyne@zenatech.com', 90.00, 5, 450.00, 'Tier 1 - High Cost Metro', 'direct_deposit', 'disbursed', NOW() - INTERVAL '1 day', 'Lead Architect per-diem stipend disbursed via Payroll Direct Deposit.'),
+        (v_event_id, 'Alvin Tsang', 'alvin.tsang@zenatech.com', 90.00, 5, 450.00, 'Tier 1 - High Cost Metro', 'direct_deposit', 'disbursed', NOW() - INTERVAL '1 day', 'Engineering Lead per-diem stipend disbursed via Payroll Direct Deposit.');
 
         -- Insert Special Coverage ("special civerage")
         INSERT INTO travel_special_coverages (

@@ -211,6 +211,18 @@ BEGIN
             time_zone_departure, time_zone_destination, requires_drone_luggage, pelican_case_tag
         ) VALUES
         -- CEO Trip booked via Air Canada screen scrape by Vanessa
+        ('Rachad Quintyne', 'rachad.quintyne@zenatech.com', 'Vanessa', 'Executive Assistant', 'AC-849205',
+         'Air Canada', 'AC 185 (YYZ -> LAS) Direct', 'Bellagio Luxury Suite 208', 'Hertz President Circle - Suburban',
+         'Toronto (YYZ)', 'Las Vegas (LAS)', NOW() + INTERVAL '2 days', NOW() + INTERVAL '6 days',
+         '2B (Business)', 1850.00, 'USD', 'air_canada_scraper', 'confirmed', 'synced_live',
+         'America/Toronto', 'America/Los_Angeles', TRUE, 'PELICAN-AIR-COMBAT-01'),
+
+        ('Alvin Tsang', 'alvin.tsang@zenatech.com', 'Vanessa', 'Executive Assistant', 'AC-849206',
+         'Air Canada', 'AC 185 (YYZ -> LAS) Direct', 'Bellagio Luxury Suite 209', 'Hertz President Circle - Escalade',
+         'Toronto (YYZ)', 'Las Vegas (LAS)', NOW() + INTERVAL '2 days', NOW() + INTERVAL '6 days',
+         '2C (Business)', 1850.00, 'USD', 'air_canada_scraper', 'confirmed', 'synced_live',
+         'America/Toronto', 'America/Los_Angeles', TRUE, 'PELICAN-AIR-COMBAT-02'),
+
         ('CEO (Michael Vance)', 'ceo@zenatech.com', 'Vanessa', 'Executive Assistant to CEO', 'AC-849201',
          'Air Canada', 'AC 185 (YYZ -> LAS) Direct', 'Bellagio Luxury Suite 204', 'Hertz President Circle - Escalade',
          'Toronto (YYZ)', 'Las Vegas (LAS)', NOW() + INTERVAL '2 days', NOW() + INTERVAL '6 days',

@@ -51,11 +51,15 @@ from models.travel_models import (
     TravelVehicleCreate,
     TravelVehicleOut,
     VehicleSeatAssignmentRequest,
+    VehicleDepartureBroadcastRequest,
+    VehicleCheckInRequest,
     VehicleLookupRequest,
     EventScheduleItemCreate,
     EventScheduleItemOut,
 )
 from services.vehicle_specs_library import lookup_vehicle_specs
+from services.notification_service import create_notification
+from models.notification_model import NotificationCreate
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +131,69 @@ async def get_dashboard_summary():
 # ---------------------------------------------------------------------------
 # 1. Travel Events & Attendees ("Who is going")
 # ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Testing Attendees Auto-Enrollment (until site is posted to AWS)
+# ---------------------------------------------------------------------------
+TESTING_AUTO_TRAVELERS = [
+    {
+        "name": "Rachad Quintyne",
+        "email": "rachad.quintyne@zenatech.com",
+        "role": "Lead Architect & Core Systems",
+        "flight": "Air Canada AC 185 (YYZ -> LAS) Direct",
+        "room": "Bellagio Luxury Suite 208",
+        "stipend": 450.00,
+        "pelican": "PELICAN-AIR-COMBAT-01",
+        "notes": "Testing traveler automatically added to all trips until site is posted to AWS.",
+    },
+    {
+        "name": "Alvin Tsang",
+        "email": "alvin.tsang@zenatech.com",
+        "role": "Engineering Lead & Systems Automation",
+        "flight": "Air Canada AC 185 (YYZ -> LAS) Direct",
+        "room": "Bellagio Luxury Suite 209",
+        "stipend": 450.00,
+        "pelican": "PELICAN-AIR-COMBAT-02",
+        "notes": "Testing traveler automatically added to all trips until site is posted to AWS.",
+    },
+]
+
+async def ensure_testing_attendees_for_event(event_id):
+    """Auto-enrolls testing leads Rachad and Alvin to all events until site is posted to AWS."""
+    try:
+        for tester in TESTING_AUTO_TRAVELERS:
+            existing = await fetch_one(
+                "SELECT id FROM event_attendees WHERE event_id = $1 AND LOWER(attendee_email) = LOWER($2)",
+                event_id,
+                tester["email"],
+            )
+            if not existing:
+                user_row = await fetch_one("SELECT id FROM users WHERE LOWER(email) = LOWER($1)", tester["email"])
+                user_id = user_row["id"] if user_row else None
+                await execute(
+                    """
+                    INSERT INTO event_attendees (
+                        id, event_id, user_id, attendee_name, attendee_email,
+                        role_in_event, attendance_status, flight_details,
+                        lodging_details, stipend_amount, special_luggage_assigned, notes
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    """,
+                    uuid4(),
+                    event_id,
+                    user_id,
+                    tester["name"],
+                    tester["email"],
+                    tester["role"],
+                    "confirmed",
+                    tester["flight"],
+                    tester["room"],
+                    tester["stipend"],
+                    tester["pelican"],
+                    tester["notes"],
+                )
+    except Exception as e:
+        logger.warning(f"Could not auto-add testing attendees for event {event_id}: {e}")
+
 @router.get("/events")
 async def list_events():
     query = """
@@ -140,6 +207,9 @@ async def list_events():
         GROUP BY e.id
         ORDER BY e.start_date ASC
     """
+    rows = await fetch_all(query)
+    for ev_row in rows:
+        await ensure_testing_attendees_for_event(ev_row["id"])
     rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
@@ -193,6 +263,7 @@ async def create_event(payload: TravelEventCreate):
                 att.notes,
             )
 
+    await ensure_testing_attendees_for_event(event_id)
     return dict(row)
 
 
@@ -201,6 +272,7 @@ async def get_event(event_id: UUID):
     event = await fetch_one("SELECT * FROM travel_events WHERE id = $1", event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
+    await ensure_testing_attendees_for_event(event_id)
     attendees = await fetch_all(
         "SELECT * FROM event_attendees WHERE event_id = $1 ORDER BY created_at ASC", event_id
     )
@@ -321,6 +393,9 @@ async def list_budgets():
         GROUP BY b.id, e.title
         ORDER BY b.created_at DESC
     """
+    rows = await fetch_all(query)
+    for ev_row in rows:
+        await ensure_testing_attendees_for_event(ev_row["id"])
     rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
@@ -500,6 +575,9 @@ async def list_stipends():
         ORDER BY s.created_at DESC
     """
     rows = await fetch_all(query)
+    for ev_row in rows:
+        await ensure_testing_attendees_for_event(ev_row["id"])
+    rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
 
@@ -566,6 +644,9 @@ async def list_coverages():
         ORDER BY c.start_date DESC
     """
     rows = await fetch_all(query)
+    for ev_row in rows:
+        await ensure_testing_attendees_for_event(ev_row["id"])
+    rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
 
@@ -619,6 +700,9 @@ async def list_drone_gear():
         ORDER BY g.created_at DESC
     """
     rows = await fetch_all(query)
+    for ev_row in rows:
+        await ensure_testing_attendees_for_event(ev_row["id"])
+    rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
 
@@ -671,6 +755,9 @@ async def list_luggage():
         GROUP BY m.id, e.title
         ORDER BY m.case_code ASC
     """
+    rows = await fetch_all(query)
+    for ev_row in rows:
+        await ensure_testing_attendees_for_event(ev_row["id"])
     rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
@@ -1371,7 +1458,7 @@ async def list_vehicles(
     user_event_ids = []
     if user_email and not is_admin_override:
         # Check if user is a trip lead or executive assistant
-        is_exec = any(k in (user_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus"])
+        is_exec = any(k in (user_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus", "rachad", "alvin"])
         if not is_exec:
             att_rows = await fetch_all(
                 "SELECT DISTINCT event_id FROM event_attendees WHERE LOWER(attendee_email) = LOWER($1)",
@@ -1569,6 +1656,289 @@ async def assign_vehicle_seat(vehicle_id: UUID, payload: VehicleSeatAssignmentRe
     }
 
 
+@router.post("/vehicles/{vehicle_id}/broadcast-departure")
+async def broadcast_vehicle_departure(vehicle_id: UUID, payload: VehicleDepartureBroadcastRequest):
+    """
+    Allows whoever is assigned to the vehicle (or admin/coordinator) to send out a departure
+    notification when they are loading up or leaving the event.
+    Notifies everyone registered on that trip/event so they can check into the car.
+    """
+    veh = await fetch_one("""
+        SELECT v.*, e.title as event_title, e.location as event_location 
+        FROM travel_vehicles v
+        LEFT JOIN travel_events e ON v.assigned_event_id = e.id
+        WHERE v.id = $1
+    """, vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found in library")
+
+    passengers = veh.get("current_passengers") or []
+    if isinstance(passengers, str):
+        try:
+            passengers = json.loads(passengers)
+        except Exception:
+            passengers = []
+
+    capacity = int(veh.get("seating_capacity") or 5)
+    seats_left = max(0, capacity - len(passengers))
+    driver_name = payload.broadcaster_name or veh.get("assigned_driver") or "Vehicle Driver"
+    event_title = veh.get("event_title") or "the event"
+    location = payload.departure_location or "Designated Pickup Point"
+    dep_time = payload.departure_time or "soon"
+
+    # Status formatting
+    status_titles = {
+        "loading_up": f"🚗 Loading Up: {veh['vehicle_name']} preparing to depart {event_title}!",
+        "leaving_soon": f"⏰ Leaving Soon: {veh['vehicle_name']} departing in {dep_time}!",
+        "en_route": f"🚀 En Route: {veh['vehicle_name']} has departed!",
+        "arrived": f"🏁 Arrived: {veh['vehicle_name']} reached destination safely.",
+        "cancelled": f"🛑 Departure Update: {veh['vehicle_name']} departure cancelled/delayed.",
+    }
+    title = status_titles.get(payload.departure_status, f"🚗 Travel Transport Update: {veh['vehicle_name']}")
+
+    default_messages = {
+        "loading_up": f"{driver_name} is loading up gear at {location}. Leaving at {dep_time}. {seats_left} seats remaining — check in now to ride along!",
+        "leaving_soon": f"Final boarding call! {driver_name} is departing {location} in {dep_time}. {seats_left} seats remaining. Head to the car now!",
+        "en_route": f"{veh['vehicle_name']} is now en route with {len(passengers)} checked-in passengers.",
+        "arrived": f"{veh['vehicle_name']} has safely arrived at destination.",
+        "cancelled": f"Departure from {location} has been delayed or rescheduled.",
+    }
+    body_message = payload.message if (payload.message and payload.message.strip()) else default_messages.get(payload.departure_status, f"Status update from {driver_name}.")
+
+    # Update vehicle departure columns
+    await execute("""
+        UPDATE travel_vehicles
+        SET departure_status = $2,
+            departure_location = $3,
+            departure_time = $4,
+            departure_message = $5,
+            departure_updated_at = NOW(),
+            departure_updated_by = $6,
+            updated_at = NOW()
+        WHERE id = $1
+    """, vehicle_id, payload.departure_status, location, dep_time, body_message, driver_name)
+
+    # Find everyone on the trip/event to notify them
+    attendee_emails = []
+    if veh.get("assigned_event_id"):
+        att_rows = await fetch_all(
+            "SELECT DISTINCT attendee_email, attendee_name FROM event_attendees WHERE event_id = $1",
+            veh["assigned_event_id"]
+        )
+        attendee_emails = [r["attendee_email"] for r in att_rows if r.get("attendee_email")]
+
+    # Create notifications in the notifications table for attendees
+    notifications_sent = 0
+    target_recipients = attendee_emails if attendee_emails else ["*"]
+    
+    for email in target_recipients:
+        try:
+            await create_notification(NotificationCreate(
+                user_id=email,
+                type="VEHICLE_DEPARTURE_ALERT",
+                title=title,
+                message=body_message,
+                link_url=f"/travel/vehicles?eventId={veh.get('assigned_event_id') or ''}&vehicleId={vehicle_id}",
+                entity_type="TravelVehicle",
+                entity_id=str(vehicle_id),
+                sender_name=driver_name,
+                attachments=[{
+                    "vehicle_id": str(vehicle_id),
+                    "vehicle_name": veh["vehicle_name"],
+                    "seats_left": seats_left,
+                    "departure_status": payload.departure_status,
+                    "location": location,
+                    "departure_time": dep_time,
+                }],
+            ))
+            notifications_sent += 1
+        except Exception as e:
+            logger.warning(f"Failed to deliver departure notification to {email}: {e}")
+
+    updated_row = await fetch_one("""
+        SELECT v.*, e.title as event_title, e.location as event_location 
+        FROM travel_vehicles v
+        LEFT JOIN travel_events e ON v.assigned_event_id = e.id
+        WHERE v.id = $1
+    """, vehicle_id)
+
+    return {
+        "status": "success",
+        "message": f"Broadcast sent to {notifications_sent} travelers on {event_title}!",
+        "departure_status": payload.departure_status,
+        "seats_remaining": seats_left,
+        "vehicle": dict(updated_row),
+    }
+
+
+@router.post("/vehicles/{vehicle_id}/check-in")
+async def check_in_to_vehicle(vehicle_id: UUID, payload: VehicleCheckInRequest):
+    """
+    Allows any traveler wanting to leave with the vehicle to check in / board the car,
+    reserving a seat in the car's seating manifest.
+    """
+    veh = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found in library")
+
+    layout = veh.get("seat_layout") or []
+    if isinstance(layout, str):
+        try:
+            layout = json.loads(layout)
+        except Exception:
+            layout = []
+
+    passengers = veh.get("current_passengers") or []
+    if isinstance(passengers, str):
+        try:
+            passengers = json.loads(passengers)
+        except Exception:
+            passengers = []
+
+    capacity = int(veh.get("seating_capacity") or 5)
+    passenger_name = payload.passenger_name.strip()
+
+    if payload.action == "check_out":
+        # Check out
+        passengers = [p for p in passengers if p.lower() != passenger_name.lower()]
+        for row in layout:
+            for s in row.get("seats", []):
+                if s.get("occupant", "").lower() == passenger_name.lower():
+                    s["occupant"] = "Available"
+
+        await execute(
+            """
+            UPDATE travel_vehicles
+            SET seat_layout = $2, current_passengers = $3, updated_at = NOW()
+            WHERE id = $1
+            """,
+            vehicle_id,
+            json.dumps(layout, default=str),
+            json.dumps(passengers, default=str),
+        )
+
+        # Notify driver
+        try:
+            driver_email = veh.get("assigned_driver")
+            await create_notification(NotificationCreate(
+                user_id=driver_email or "*",
+                type="VEHICLE_CHECKOUT_ALERT",
+                title=f"Passenger Checked Out of {veh['vehicle_name']}",
+                message=f"{passenger_name} checked out of {veh['vehicle_name']}. {capacity - len(passengers)} seats available.",
+                link_url=f"/travel/vehicles?vehicleId={vehicle_id}",
+                entity_type="TravelVehicle",
+                entity_id=str(vehicle_id),
+                sender_name=passenger_name,
+            ))
+        except Exception:
+            pass
+
+        updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+        return {
+            "status": "success",
+            "message": f"Successfully checked out {passenger_name} from {veh['vehicle_name']}",
+            "seats_remaining": capacity - len(passengers),
+            "vehicle": dict(updated_row),
+        }
+
+    # Otherwise action == "check_in"
+    # Check if already checked in
+    already_in = any(p.lower() == passenger_name.lower() for p in passengers)
+    if already_in:
+        return {
+            "status": "already_checked_in",
+            "message": f"{passenger_name} is already checked in to {veh['vehicle_name']}!",
+            "seats_remaining": max(0, capacity - len(passengers)),
+            "vehicle": dict(veh),
+        }
+
+    if len(passengers) >= capacity:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{veh['vehicle_name']} is currently full ({len(passengers)}/{capacity} seats occupied). Please choose another vehicle."
+        )
+
+    # Assign seat
+    assigned_seat_pos = None
+    assigned_row_num = None
+
+    # If specific seat requested
+    if payload.seat_position and payload.row_number:
+        for row in layout:
+            if row.get("row") == payload.row_number:
+                for s in row.get("seats", []):
+                    if s.get("position") == payload.seat_position:
+                        s["occupant"] = passenger_name
+                        assigned_seat_pos = s.get("position")
+                        assigned_row_num = row.get("row")
+                        break
+
+    # If no specific seat assigned yet, find first available seat
+    if not assigned_seat_pos:
+        for row in layout:
+            for s in row.get("seats", []):
+                occ = (s.get("occupant") or "").strip().lower()
+                if occ in ["", "available", "empty"] and s.get("type") not in ["driver"]:
+                    s["occupant"] = passenger_name
+                    assigned_seat_pos = s.get("position")
+                    assigned_row_num = row.get("row")
+                    break
+            if assigned_seat_pos:
+                break
+
+    # If no passenger seat was free, assign any available
+    if not assigned_seat_pos:
+        for row in layout:
+            for s in row.get("seats", []):
+                occ = (s.get("occupant") or "").strip().lower()
+                if occ in ["", "available", "empty"]:
+                    s["occupant"] = passenger_name
+                    assigned_seat_pos = s.get("position")
+                    assigned_row_num = row.get("row")
+                    break
+            if assigned_seat_pos:
+                break
+
+    passengers.append(passenger_name)
+
+    await execute(
+        """
+        UPDATE travel_vehicles
+        SET seat_layout = $2, current_passengers = $3, updated_at = NOW()
+        WHERE id = $1
+        """,
+        vehicle_id,
+        json.dumps(layout, default=str),
+        json.dumps(passengers, default=str),
+    )
+
+    # Notify driver of passenger check-in
+    try:
+        driver = veh.get("assigned_driver") or "Driver"
+        await create_notification(NotificationCreate(
+            user_id=driver if "@" in driver else "*",
+            type="VEHICLE_CHECKIN_ALERT",
+            title=f"✅ New Passenger Check-in: {veh['vehicle_name']}",
+            message=f"{passenger_name} checked in to seat {assigned_seat_pos or 'general'}! {capacity - len(passengers)} seats left.",
+            link_url=f"/travel/vehicles?vehicleId={vehicle_id}",
+            entity_type="TravelVehicle",
+            entity_id=str(vehicle_id),
+            sender_name=passenger_name,
+        ))
+    except Exception as e:
+        logger.warning(f"Failed to send checkin notification: {e}")
+
+    updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    return {
+        "status": "success",
+        "message": f"Welcome aboard! {passenger_name} checked in to seat {assigned_seat_pos or 'assigned'}.",
+        "seat_position": assigned_seat_pos,
+        "row_number": assigned_row_num,
+        "seats_remaining": max(0, capacity - len(passengers)),
+        "vehicle": dict(updated_row),
+    }
+
+
 @router.delete("/vehicles/{vehicle_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_vehicle(vehicle_id: UUID):
     await execute("DELETE FROM travel_vehicles WHERE id = $1", vehicle_id)
@@ -1621,7 +1991,7 @@ async def get_calendar_schedule(
 
     user_event_ids = []
     if clean_email and not clean_admin_override:
-        is_exec = any(k in (clean_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus"])
+        is_exec = any(k in (clean_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus", "rachad", "alvin"])
         if not is_exec:
             att_rows = await fetch_all(
                 "SELECT DISTINCT event_id FROM event_attendees WHERE LOWER(attendee_email) = LOWER($1)",
@@ -1854,7 +2224,7 @@ async def get_receipts(
         where_clauses.append(f"r.event_id = ${len(params)}")
 
     if clean_email and not clean_admin:
-        is_exec = any(k in (clean_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus"])
+        is_exec = any(k in (clean_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus", "rachad", "alvin"])
         if not is_exec:
             params.append(clean_email.lower())
             where_clauses.append(f"LOWER(r.user_email) = ${len(params)}")
