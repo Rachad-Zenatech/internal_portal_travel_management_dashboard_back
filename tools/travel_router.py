@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 from uuid import UUID, uuid4
 
@@ -47,6 +47,8 @@ from models.travel_models import (
     TravelVehicleOut,
     VehicleSeatAssignmentRequest,
     VehicleLookupRequest,
+    EventScheduleItemCreate,
+    EventScheduleItemOut,
 )
 from services.vehicle_specs_library import lookup_vehicle_specs
 
@@ -1565,3 +1567,154 @@ async def assign_vehicle_seat(vehicle_id: UUID, payload: VehicleSeatAssignmentRe
 @router.delete("/vehicles/{vehicle_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_vehicle(vehicle_id: UUID):
     await execute("DELETE FROM travel_vehicles WHERE id = $1", vehicle_id)
+
+
+def _parse_time_sort_key(time_str: Optional[str]) -> int:
+    if not time_str:
+        return 999999
+    try:
+        cleaned = str(time_str).strip().upper()
+        if "AM" in cleaned or "PM" in cleaned:
+            dt = datetime.strptime(cleaned, "%I:%M %p")
+            return dt.hour * 60 + dt.minute
+        elif ":" in cleaned:
+            parts = cleaned.split(":")
+            return int(parts[0]) * 60 + int(parts[1])
+    except Exception:
+        pass
+    return 999999
+
+
+# ---------------------------------------------------------------------------
+# 13. Event Schedule & Meeting Spots Calendar Endpoints
+# ---------------------------------------------------------------------------
+@router.get("/calendar/schedule")
+async def get_calendar_schedule(
+    event_id: Optional[str] = Query(None),
+    user_email: Optional[str] = Query(None),
+    is_admin_override: bool = Query(False),
+):
+    """
+    Returns calendar schedule items and meeting spots for today, tomorrow, and upcoming dates.
+    - If user is a regular attendee, scopes automatically to their attending event.
+    - If user is CEO/EA/Admin, allows viewing all events or filtering by event.
+    """
+    clean_event_id: Optional[UUID] = None
+    if event_id and str(event_id).strip() not in ("None", "all", "undefined", "") and not hasattr(event_id, "default"):
+        try:
+            clean_event_id = UUID(str(event_id).strip())
+        except (ValueError, TypeError):
+            clean_event_id = None
+
+    clean_email: Optional[str] = None
+    if user_email and str(user_email).strip() not in ("None", "undefined", "") and not hasattr(user_email, "default"):
+        clean_email = str(user_email).strip()
+
+    clean_admin_override: bool = False
+    if is_admin_override and not hasattr(is_admin_override, "default"):
+        clean_admin_override = bool(is_admin_override)
+
+    user_event_ids = []
+    if clean_email and not clean_admin_override:
+        is_exec = any(k in (clean_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus"])
+        if not is_exec:
+            att_rows = await fetch_all(
+                "SELECT DISTINCT event_id FROM event_attendees WHERE LOWER(attendee_email) = LOWER($1)",
+                clean_email,
+            )
+            user_event_ids = [r["event_id"] for r in att_rows if r.get("event_id")]
+
+    query = """
+        SELECT s.*,
+               e.title as event_title,
+               e.location as event_location,
+               e.start_date as event_start_date,
+               e.end_date as event_end_date
+        FROM event_schedule_items s
+        JOIN travel_events e ON s.event_id = e.id
+    """
+    params = []
+    where_clauses = []
+
+    if clean_event_id:
+        params.append(clean_event_id)
+        where_clauses.append(f"s.event_id = ${len(params)}")
+    elif user_event_ids:
+        where_clauses.append(f"s.event_id = ANY(${len(params) + 1}::uuid[])")
+        params.append(user_event_ids)
+
+    if where_clauses:
+        query += " WHERE " + " AND ".join(where_clauses)
+
+    query += " ORDER BY s.schedule_date ASC"
+    rows = await fetch_all(query, *params) if params else await fetch_all(query)
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    tomorrow_str = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    all_items = []
+    today_items = []
+    tomorrow_items = []
+
+    for r in rows:
+        item = dict(r)
+        # convert dates to string format
+        if item.get("schedule_date"):
+            item["schedule_date"] = str(item["schedule_date"])
+        
+        all_items.append(item)
+        if item.get("schedule_date") == today_str:
+            today_items.append(item)
+        elif item.get("schedule_date") == tomorrow_str:
+            tomorrow_items.append(item)
+
+    all_items.sort(key=lambda x: (x.get("schedule_date", ""), _parse_time_sort_key(x.get("start_time"))))
+    today_items.sort(key=lambda x: _parse_time_sort_key(x.get("start_time")))
+    tomorrow_items.sort(key=lambda x: _parse_time_sort_key(x.get("start_time")))
+
+    return {
+        "today_date": today_str,
+        "tomorrow_date": tomorrow_str,
+        "today_items": today_items,
+        "tomorrow_items": tomorrow_items,
+        "all_items": all_items,
+        "total_items": len(all_items),
+    }
+
+
+@router.post("/calendar/schedule", status_code=status.HTTP_201_CREATED)
+async def create_schedule_item(payload: EventScheduleItemCreate):
+    """
+    Creates a new schedule item or meeting spot for a travel event.
+    """
+    s_id = uuid4()
+    row = await fetch_one(
+        """
+        INSERT INTO event_schedule_items (
+            id, event_id, schedule_date, start_time, end_time, title,
+            activity_type, meeting_spot, meeting_spot_instructions,
+            assigned_vehicle_name, target_audience, coordinator_name, notes
+        ) VALUES (
+            $1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+        ) RETURNING *
+        """,
+        s_id,
+        payload.event_id,
+        payload.schedule_date,
+        payload.start_time,
+        payload.end_time,
+        payload.title,
+        payload.activity_type,
+        payload.meeting_spot,
+        payload.meeting_spot_instructions,
+        payload.assigned_vehicle_name,
+        payload.target_audience,
+        payload.coordinator_name,
+        payload.notes,
+    )
+    return dict(row)
+
+
+@router.delete("/calendar/schedule/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_schedule_item(item_id: UUID):
+    await execute("DELETE FROM event_schedule_items WHERE id = $1", item_id)

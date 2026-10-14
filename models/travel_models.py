@@ -407,3 +407,33 @@ class VehicleLookupRequest(BaseModel):
     vin: Optional[str] = None
 
 
+# ---------------------------------------------------------------------------
+# 11. Event Schedule & Meeting Spots Models
+# ---------------------------------------------------------------------------
+class EventScheduleItemBase(BaseModel):
+    event_id: UUID
+    schedule_date: str  # YYYY-MM-DD
+    start_time: str     # e.g. "08:30 AM"
+    end_time: Optional[str] = None  # e.g. "10:00 AM"
+    title: str
+    activity_type: str = "meeting"  # meeting, transport, flight_test, dogfight, dinner, briefing
+    meeting_spot: str
+    meeting_spot_instructions: Optional[str] = None
+    assigned_vehicle_name: Optional[str] = None
+    target_audience: str = "All Attendees"
+    coordinator_name: str = "Captain Marcus Vance"
+    notes: Optional[str] = None
+
+
+class EventScheduleItemCreate(EventScheduleItemBase):
+    pass
+
+
+class EventScheduleItemOut(EventScheduleItemBase):
+    id: UUID
+    event_title: Optional[str] = None
+    event_location: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
