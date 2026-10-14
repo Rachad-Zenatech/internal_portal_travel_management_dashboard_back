@@ -70,8 +70,12 @@ async def lifespan(app: FastAPI):
         await create_pool()
         # Ensure schema tables exist
         try:
-            from postgresql_db.setup_pbac_schema import setup as setup_schema
-            # Non-blocking schema initialization check
+            from postgresql_db.setup_travel_schema import setup as setup_travel_schema
+            await setup_travel_schema()
+            from postgresql_db.setup_executive_and_ai_schema import setup_executive_and_ai_schema
+            await setup_executive_and_ai_schema()
+            from postgresql_db.setup_vehicle_library_schema import setup_vehicle_library_schema
+            await setup_vehicle_library_schema()
         except Exception as schema_err:
             logger.warning(f"Schema verification note: {schema_err}")
     except Exception:
@@ -250,8 +254,8 @@ app.include_router(notification_router, prefix="/api", tags=["Notifications"], d
 app.include_router(log_router, prefix="/api", tags=["Logs"])
 app.include_router(observability_router, prefix="/api", tags=["Observability"])
 app.include_router(graph_router, prefix="/api", tags=["Microsoft Graph"], dependencies=authenticated)
-# Travel Management API
-app.include_router(travel_router, prefix="/api", tags=["Travel Management"])
+# Travel Management API (already prefixed with /api/travel)
+app.include_router(travel_router)
 
 
 # --- Session Middleware ---

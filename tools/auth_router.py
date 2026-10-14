@@ -284,28 +284,132 @@ async def logout(request: Request):
 
 
 
+async def _ensure_dev_user(conn, email: str, full_name: str = None, is_admin: bool = True):
+    user = await conn.fetchrow(
+        "SELECT id, is_super_admin, email, full_name FROM users WHERE LOWER(email) = LOWER($1) AND is_active = true",
+        email,
+    )
+    if not user:
+        name = full_name or email.split("@")[0].replace(".", " ").title()
+        user = await conn.fetchrow(
+            """
+            INSERT INTO users (
+                id, email, full_name, department, job_title,
+                auth_provider, is_active, is_super_admin, created_at, updated_at
+            ) VALUES (
+                gen_random_uuid(), LOWER($1), $2, 'Aviation & Flight Operations', 'Flight Operations Specialist',
+                'dev', true, $3, now(), now()
+            )
+            ON CONFLICT (email) DO UPDATE SET is_active = true, is_super_admin = $3
+            RETURNING id, is_super_admin, email, full_name
+            """,
+            email,
+            name,
+            is_admin,
+        )
+
+    # Assign role if available
+    role_code = 'SUPER_ADMIN' if is_admin else 'USER'
+    role = await conn.fetchrow("SELECT id FROM roles WHERE code = $1", role_code)
+    if not role:
+        role = await conn.fetchrow("SELECT id FROM roles ORDER BY display_order ASC LIMIT 1")
+    if role:
+        await conn.execute(
+            """
+            INSERT INTO user_roles (user_id, role_id)
+            VALUES ($1, $2)
+            ON CONFLICT DO NOTHING
+            """,
+            user['id'],
+            role['id'],
+        )
+    return user
+
+
 @router.get("/auth/dev-login")
-async def dev_login(email: str):
+async def dev_login(email: str = "dev@zenatech.com"):
     if os.getenv("APP_ENV", "development").lower() == "production":
         raise HTTPException(status_code=404, detail="Endpoint not available in production")
-    import os
-    from postgresql_db.database import get_pool
 
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:5178").rstrip("/")
 
     pool = get_pool()
     async with pool.acquire() as conn:
-        user = await conn.fetchrow("SELECT id, is_super_admin FROM users WHERE email = $1 AND is_active = true", email)
-        if not user:
-            user = await conn.fetchrow("SELECT id, is_super_admin FROM users WHERE is_active = true ORDER BY is_super_admin DESC LIMIT 1")
-            if not user:
-                url = f"{frontend_url}/login?error=account_not_found"
-                return RedirectResponse(url=url)
-
-        await conn.execute("UPDATE users SET last_activity_at = now(), last_logout_at = NULL WHERE id = $1", user['id'])
+        user = await _ensure_dev_user(conn, email or "dev@zenatech.com")
+        await conn.execute(
+            "UPDATE users SET last_activity_at = now(), last_logout_at = NULL WHERE id = $1",
+            user['id'],
+        )
         token = create_access_token(user['id'], bool(user['is_super_admin']))
 
         url = f"{frontend_url}/login?status=success&token={token}&ms_id_token=dev"
         response = RedirectResponse(url=url)
         set_access_token_cookie(response, token)
         return response
+
+
+@router.post("/auth/dev-login")
+async def dev_login_post(request: Request):
+    if os.getenv("APP_ENV", "development").lower() == "production":
+        raise HTTPException(status_code=404, detail="Endpoint not available in production")
+
+    body = {}
+    try:
+        body = await request.json()
+    except Exception:
+        pass
+    email = body.get("email") or "dev@zenatech.com"
+
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        user = await _ensure_dev_user(conn, email)
+        await conn.execute(
+            "UPDATE users SET last_activity_at = now(), last_logout_at = NULL WHERE id = $1",
+            user['id'],
+        )
+        token = create_access_token(user['id'], bool(user['is_super_admin']))
+
+        response = JSONResponse({
+            "status": "success",
+            "token": token,
+            "user": {
+                "id": str(user["id"]),
+                "email": user["email"],
+                "fullName": user["full_name"],
+                "isSuperAdmin": user["is_super_admin"],
+            },
+        })
+        set_access_token_cookie(response, token)
+        return response
+
+
+@router.get("/auth/dev-personas")
+async def get_dev_personas():
+    if os.getenv("APP_ENV", "development").lower() == "production":
+        raise HTTPException(status_code=404, detail="Endpoint not available in production")
+    return [
+        {
+            "name": "Dev Administrator",
+            "email": "dev@zenatech.com",
+            "role": "Super Admin (Full Access)",
+            "description": "Full access to travel ops, budgets, flight rosters, and system settings.",
+        },
+        {
+            "name": "Alex Rivera",
+            "email": "alex.rivera@zenatech.com",
+            "role": "Lead Combat Pilot",
+            "description": "Primary dogfight pilot assigned to Pelican Air 1615.",
+        },
+        {
+            "name": "Elena Rostova",
+            "email": "elena.rostova@zenatech.com",
+            "role": "Avionics & Telemetry Engineer",
+            "description": "Telemetry custodian for ZenaVault LiPo Hazmat packs.",
+        },
+        {
+            "name": "Captain Marcus Vance",
+            "email": "marcus.vance@zenatech.com",
+            "role": "Expedition Coordinator",
+            "description": "Expedition coordinator, budget manager & insurer liaison.",
+        },
+    ]
