@@ -437,3 +437,79 @@ class EventScheduleItemOut(EventScheduleItemBase):
     updated_at: datetime
 
 
+# ---------------------------------------------------------------------------
+# 12. Receipt Uploads & OCR AI Extraction Models
+# ---------------------------------------------------------------------------
+class ReceiptLineItem(BaseModel):
+    description: str
+    quantity: float = 1.0
+    unit_price: float = 0.0
+    amount: float = 0.0
+
+
+class TravelReceiptBase(BaseModel):
+    event_id: Optional[UUID] = None
+    user_email: str
+    user_name: str
+    merchant_name: str
+    receipt_number: Optional[str] = None
+    transaction_date: str  # YYYY-MM-DD
+    total_amount: float
+    tax_amount: float = 0.0
+    tip_amount: float = 0.0
+    currency: str = "USD"
+    expense_category: str = "other"  # flight, lodging, ground_transport, meals_entertainment, drone_gear_cargo, fuel, equipment_supplies, other
+    payment_method: str = "Corporate Card"
+    line_items: List[ReceiptLineItem] = []
+    raw_extracted_text: Optional[str] = None
+    extraction_confidence: float = 95.0
+    extraction_metadata: Optional[dict] = {}
+    file_name: Optional[str] = None
+    file_type: Optional[str] = None
+    file_size_bytes: Optional[int] = 0
+    file_data: Optional[str] = None
+    status: str = "pending_approval"  # draft, pending_approval, approved, reimbursed, rejected
+    notes: Optional[str] = None
+
+
+class TravelReceiptCreate(TravelReceiptBase):
+    pass
+
+
+class TravelReceiptOut(TravelReceiptBase):
+    id: UUID
+    event_title: Optional[str] = None
+    event_location: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReceiptExtractionResult(BaseModel):
+    merchant_name: str
+    transaction_date: str
+    total_amount: float
+    tax_amount: float = 0.0
+    tip_amount: float = 0.0
+    currency: str = "USD"
+    expense_category: str = "other"
+    payment_method: Optional[str] = "Corporate Card"
+    receipt_number: Optional[str] = None
+    line_items: List[ReceiptLineItem] = []
+    extraction_confidence: float = 95.0
+    raw_extracted_text: str = ""
+    extraction_metadata: dict = {}
+    file_name: str = ""
+    file_type: str = ""
+    file_size_bytes: int = 0
+    file_data: Optional[str] = None
+
+
+class ReceiptStatsSummary(BaseModel):
+    total_receipts: int = 0
+    total_amount: float = 0.0
+    pending_amount: float = 0.0
+    approved_amount: float = 0.0
+    reimbursed_amount: float = 0.0
+
+
+

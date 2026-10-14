@@ -4,10 +4,15 @@ from datetime import datetime, timezone, timedelta
 from typing import List, Optional
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, status, File, UploadFile, Form
 
 from postgresql_db.database import fetch_all, fetch_one, execute
+from services.receipt_extractor import extract_receipt_data
 from models.travel_models import (
+    TravelReceiptCreate,
+    TravelReceiptOut,
+    ReceiptExtractionResult,
+    ReceiptStatsSummary,
     TravelEventBase,
     TravelEventCreate,
     TravelEventOut,
@@ -1718,3 +1723,245 @@ async def create_schedule_item(payload: EventScheduleItemCreate):
 @router.delete("/calendar/schedule/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_schedule_item(item_id: UUID):
     await execute("DELETE FROM event_schedule_items WHERE id = $1", item_id)
+
+
+# ---------------------------------------------------------------------------
+# 14. Travel Receipts & AI OCR Extraction Endpoints
+# ---------------------------------------------------------------------------
+@router.post("/receipts/upload-extract")
+async def upload_and_extract_receipt(
+    file: UploadFile = File(...),
+    event_id: Optional[str] = Form(None),
+    user_hint: Optional[str] = Form(None),
+):
+    """
+    Accepts an uploaded receipt file (image/jpeg, png, pdf) and uses AI / multimodal OCR
+    to automatically extract merchant, date, amounts, tax, tip, category, line items, and payment method.
+    """
+    try:
+        file_bytes = await file.read()
+        extracted = await extract_receipt_data(
+            file_bytes=file_bytes,
+            filename=file.filename or "receipt.jpg",
+            content_type=file.content_type,
+            user_hint=user_hint,
+        )
+        if event_id and event_id not in ("all", "undefined", "None", ""):
+            extracted["event_id"] = event_id
+        return extracted
+    except Exception as e:
+        logger.exception("Error extracting receipt: %s", e)
+        raise HTTPException(status_code=500, detail=f"Failed to process receipt: {str(e)}")
+
+
+@router.post("/receipts", status_code=status.HTTP_201_CREATED)
+async def create_receipt(payload: TravelReceiptCreate):
+    """
+    Saves a confirmed/reviewed receipt into the travel_receipts table.
+    """
+    r_id = uuid4()
+    row = await fetch_one(
+        """
+        INSERT INTO travel_receipts (
+            id, event_id, user_email, user_name, receipt_number,
+            merchant_name, transaction_date, total_amount, tax_amount,
+            tip_amount, currency, expense_category, payment_method,
+            line_items, raw_extracted_text, extraction_confidence,
+            extraction_metadata, file_name, file_type, file_size_bytes,
+            file_data, status, notes
+        ) VALUES (
+            $1, $2, $3, $4, $5,
+            $6, $7::date, $8, $9,
+            $10, $11, $12, $13,
+            $14::jsonb, $15, $16,
+            $17::jsonb, $18, $19, $20,
+            $21, $22, $23
+        ) RETURNING *
+        """,
+        r_id,
+        payload.event_id,
+        payload.user_email,
+        payload.user_name,
+        payload.receipt_number,
+        payload.merchant_name,
+        payload.transaction_date,
+        payload.total_amount,
+        payload.tax_amount,
+        payload.tip_amount,
+        payload.currency,
+        payload.expense_category,
+        payload.payment_method,
+        json.dumps([li.model_dump() for li in payload.line_items]),
+        payload.raw_extracted_text,
+        payload.extraction_confidence,
+        json.dumps(payload.extraction_metadata or {}),
+        payload.file_name,
+        payload.file_type,
+        payload.file_size_bytes or 0,
+        payload.file_data,
+        payload.status,
+        payload.notes,
+    )
+    return dict(row)
+
+
+@router.get("/receipts")
+async def get_receipts(
+    event_id: Optional[str] = Query(None),
+    user_email: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    is_admin_override: bool = Query(False),
+):
+    """
+    Retrieves expense receipts with event title, attendee scoping, and high-level expense metrics.
+    """
+    clean_event_id: Optional[UUID] = None
+    if event_id and str(event_id).strip() not in ("None", "all", "undefined", "") and not hasattr(event_id, "default"):
+        try:
+            clean_event_id = UUID(str(event_id).strip())
+        except (ValueError, TypeError):
+            clean_event_id = None
+
+    clean_email: Optional[str] = None
+    if user_email and str(user_email).strip() not in ("None", "undefined", "") and not hasattr(user_email, "default"):
+        clean_email = str(user_email).strip()
+
+    clean_admin: bool = False
+    if is_admin_override and not hasattr(is_admin_override, "default"):
+        clean_admin = bool(is_admin_override)
+
+    clean_status: Optional[str] = None
+    if status and str(status).strip() not in ("None", "all", "undefined", "") and not hasattr(status, "default"):
+        clean_status = str(status).strip()
+
+    clean_category: Optional[str] = None
+    if category and str(category).strip() not in ("None", "all", "undefined", "") and not hasattr(category, "default"):
+        clean_category = str(category).strip()
+
+    query = """
+        SELECT r.*,
+               e.title as event_title,
+               e.location as event_location
+        FROM travel_receipts r
+        LEFT JOIN travel_events e ON r.event_id = e.id
+    """
+    where_clauses = []
+    params = []
+
+    if clean_event_id:
+        params.append(clean_event_id)
+        where_clauses.append(f"r.event_id = ${len(params)}")
+
+    if clean_email and not clean_admin:
+        is_exec = any(k in (clean_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus"])
+        if not is_exec:
+            params.append(clean_email.lower())
+            where_clauses.append(f"LOWER(r.user_email) = ${len(params)}")
+
+    if clean_status:
+        params.append(clean_status)
+        where_clauses.append(f"r.status = ${len(params)}")
+
+    if clean_category:
+        params.append(clean_category)
+        where_clauses.append(f"r.expense_category = ${len(params)}")
+
+    if where_clauses:
+        query += " WHERE " + " AND ".join(where_clauses)
+
+    query += " ORDER BY r.transaction_date DESC, r.created_at DESC"
+    rows = await fetch_all(query, *params) if params else await fetch_all(query)
+
+    receipts_list = []
+    total_amount = 0.0
+    pending_amount = 0.0
+    approved_amount = 0.0
+    reimbursed_amount = 0.0
+
+    for r in rows:
+        item = dict(r)
+        if item.get("transaction_date"):
+            item["transaction_date"] = str(item["transaction_date"])
+        amt = float(item.get("total_amount") or 0.0)
+        total_amount += amt
+        s = item.get("status")
+        if s == "pending_approval":
+            pending_amount += amt
+        elif s == "approved":
+            approved_amount += amt
+        elif s == "reimbursed":
+            reimbursed_amount += amt
+        receipts_list.append(item)
+
+    return {
+        "receipts": receipts_list,
+        "stats": {
+            "total_receipts": len(receipts_list),
+            "total_amount": round(total_amount, 2),
+            "pending_amount": round(pending_amount, 2),
+            "approved_amount": round(approved_amount, 2),
+            "reimbursed_amount": round(reimbursed_amount, 2),
+        },
+    }
+
+
+@router.get("/receipts/{receipt_id}")
+async def get_receipt(receipt_id: UUID):
+    row = await fetch_one(
+        """
+        SELECT r.*,
+               e.title as event_title,
+               e.location as event_location
+        FROM travel_receipts r
+        LEFT JOIN travel_events e ON r.event_id = e.id
+        WHERE r.id = $1
+        """,
+        receipt_id,
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    item = dict(row)
+    if item.get("transaction_date"):
+        item["transaction_date"] = str(item["transaction_date"])
+    return item
+
+
+@router.put("/receipts/{receipt_id}")
+async def update_receipt(receipt_id: UUID, payload: dict):
+    existing = await fetch_one("SELECT * FROM travel_receipts WHERE id = $1", receipt_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+
+    status_val = payload.get("status", existing["status"])
+    notes_val = payload.get("notes", existing["notes"])
+    merchant_val = payload.get("merchant_name", existing["merchant_name"])
+    amount_val = payload.get("total_amount", existing["total_amount"])
+    category_val = payload.get("expense_category", existing["expense_category"])
+
+    row = await fetch_one(
+        """
+        UPDATE travel_receipts
+        SET status = $2,
+            notes = $3,
+            merchant_name = $4,
+            total_amount = $5,
+            expense_category = $6,
+            updated_at = NOW()
+        WHERE id = $1
+        RETURNING *
+        """,
+        receipt_id,
+        status_val,
+        notes_val,
+        merchant_val,
+        float(amount_val),
+        category_val,
+    )
+    return dict(row)
+
+
+@router.delete("/receipts/{receipt_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_receipt(receipt_id: UUID):
+    await execute("DELETE FROM travel_receipts WHERE id = $1", receipt_id)
+
