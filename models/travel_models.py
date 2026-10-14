@@ -375,6 +375,10 @@ class TravelVehicleBase(BaseModel):
     total_cost_usd: float = 1100.00
     status: str = "active_on_road"  # available, reserved, active_on_road, returned
     notes: Optional[str] = None
+    event_title: Optional[str] = None
+    event_location: Optional[str] = None
+    event_start_date: Optional[str] = None
+    event_end_date: Optional[str] = None
 
 
 class TravelVehicleCreate(TravelVehicleBase):

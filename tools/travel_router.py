@@ -1354,13 +1354,19 @@ async def list_vehicles(event_id: Optional[UUID] = Query(None)):
     Returns all ground transport vehicles in the fleet library with their exact
     amount of seats, occupancy statistics, and interactive seat map layout.
     """
+    query = """
+        SELECT v.*,
+               e.title as event_title,
+               e.location as event_location,
+               e.start_date as event_start_date,
+               e.end_date as event_end_date
+        FROM travel_vehicles v
+        LEFT JOIN travel_events e ON v.assigned_event_id = e.id
+    """
     if event_id:
-        rows = await fetch_all(
-            "SELECT * FROM travel_vehicles WHERE assigned_event_id = $1 ORDER BY seating_capacity DESC",
-            event_id,
-        )
+        rows = await fetch_all(query + " WHERE v.assigned_event_id = $1 ORDER BY v.seating_capacity DESC", event_id)
     else:
-        rows = await fetch_all("SELECT * FROM travel_vehicles ORDER BY seating_capacity DESC")
+        rows = await fetch_all(query + " ORDER BY v.created_at DESC, v.seating_capacity DESC")
 
     results = []
     for r in rows:
