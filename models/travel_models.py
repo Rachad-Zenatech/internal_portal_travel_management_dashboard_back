@@ -460,6 +460,14 @@ class TravelReceiptBase(BaseModel):
     currency: str = "USD"
     expense_category: str = "other"  # flight, lodging, ground_transport, meals_entertainment, drone_gear_cargo, fuel, equipment_supplies, other
     payment_method: str = "Corporate Card"
+    policy: Optional[str] = "Standard Corporate Travel Policy"
+    amount_cad: Optional[float] = None
+    exchange_rate: Optional[float] = 1.0
+    description: Optional[str] = None
+    is_reimbursable: Optional[bool] = False
+    is_billable: Optional[bool] = False
+    project_code: Optional[str] = None
+    attendees: Optional[str] = None
     line_items: List[ReceiptLineItem] = []
     raw_extracted_text: Optional[str] = None
     extraction_confidence: float = 95.0
@@ -493,6 +501,14 @@ class ReceiptExtractionResult(BaseModel):
     currency: str = "USD"
     expense_category: str = "other"
     payment_method: Optional[str] = "Corporate Card"
+    policy: Optional[str] = "Standard Corporate Travel Policy"
+    amount_cad: Optional[float] = None
+    exchange_rate: Optional[float] = 1.0
+    description: Optional[str] = None
+    is_reimbursable: Optional[bool] = False
+    is_billable: Optional[bool] = False
+    project_code: Optional[str] = None
+    attendees: Optional[str] = None
     receipt_number: Optional[str] = None
     line_items: List[ReceiptLineItem] = []
     extraction_confidence: float = 95.0
@@ -502,6 +518,7 @@ class ReceiptExtractionResult(BaseModel):
     file_type: str = ""
     file_size_bytes: int = 0
     file_data: Optional[str] = None
+    event_id: Optional[str] = None
 
 
 class ReceiptStatsSummary(BaseModel):

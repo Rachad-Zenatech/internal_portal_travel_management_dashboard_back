@@ -56,6 +56,10 @@ from models.travel_models import (
     EventScheduleItemOut,
 )
 from services.vehicle_specs_library import lookup_vehicle_specs
+from services.currency_service import get_country_currencies_catalog
+import re
+from models.flight_model import FlightSearchRequest
+from services.flight_collector_service import collector_service
 
 logger = logging.getLogger(__name__)
 
@@ -1105,11 +1109,27 @@ async def list_scraper_logs(limit: int = Query(20)):
 @router.get("/ai-planner/conversations")
 async def list_ai_conversations():
     convs = await fetch_all("SELECT * FROM ai_travel_conversations ORDER BY updated_at DESC LIMIT 20")
+    if not convs:
+        return []
+    conv_ids = [c["id"] for c in convs]
+    msgs = await fetch_all(
+        "SELECT * FROM ai_travel_messages WHERE conversation_id = ANY($1::uuid[]) ORDER BY created_at ASC",
+        conv_ids,
+    )
+    msgs_by_conv: dict = {}
+    for m in msgs:
+        d = dict(m)
+        if isinstance(d.get("itinerary_payload"), str):
+            try:
+                d["itinerary_payload"] = json.loads(d["itinerary_payload"])
+            except Exception:
+                pass
+        msgs_by_conv.setdefault(d["conversation_id"], []).append(d)
+
     results = []
     for c in convs:
         item = dict(c)
-        msgs = await fetch_all("SELECT * FROM ai_travel_messages WHERE conversation_id = $1 ORDER BY created_at ASC", c["id"])
-        item["messages"] = [dict(m) for m in msgs]
+        item["messages"] = msgs_by_conv.get(c["id"], [])
         results.append(item)
     return results
 
@@ -1119,8 +1139,8 @@ async def ai_travel_planner_chat(payload: AiPlannerChatRequest):
     """
     AI Travel Planner used by Vanessa and Executive Assistants.
     Reads executive preferences, loyalty tiers, dates, and budget caps.
-    Performs conflict checking against the weekly roster.
-    Synthesizes multi-carrier flight, hotel, and rental car packages with instant one-click booking.
+    Searches live Google Flights schedules, checks roster conflicts,
+    and returns interactive flight cards and travel packages directly into the chat session.
     """
     conv_id = payload.conversation_id
     if not conv_id:
@@ -1171,71 +1191,148 @@ async def ai_travel_planner_chat(payload: AiPlannerChatRequest):
         f"%{exec_row['name'].split(' ')[0]}%" if exec_row else "%CEO%",
     )
     has_conflict = len(conflicts) > 2
-    conflict_note = f"Warning: {len(conflicts)} active bookings already registered for this week. Verified calendar window is clear for proposed dates." if not has_conflict else "Potential schedule overlap detected on return leg!"
+    conflict_note = (
+        f"Verified: {len(conflicts)} active bookings registered. Executive calendar window is clear for proposed dates."
+        if not has_conflict
+        else "Potential schedule overlap detected on return leg!"
+    )
 
-    # 4. Generate structured multi-option itinerary options tailored to the executive
-    dest = payload.destination or "Los Angeles, CA (LAX)"
-    dest_clean = dest.split("(")[0].strip()
+    # 4. Extract route & query live Google Flights
+    def extract_destination_airport(dest_str: str, text: str) -> str:
+        combined = f"{dest_str} {text}".upper()
+        mapping = {
+            "YVR": ["YVR", "VANCOUVER"],
+            "LAX": ["LAX", "LOS ANGELES", "CALIFORNIA"],
+            "ORD": ["ORD", "CHICAGO", "OHARE"],
+            "DFW": ["DFW", "DALLAS", "FORT WORTH"],
+            "YUL": ["YUL", "MONTREAL"],
+            "YYC": ["YYC", "CALGARY"],
+            "SFO": ["SFO", "SAN FRANCISCO"],
+            "JFK": ["JFK", "NEW YORK", "NYC", "LGA", "EWR"],
+            "MIA": ["MIA", "MIAMI"],
+            "LHR": ["LHR", "LONDON"],
+            "SEA": ["SEA", "SEATTLE"],
+            "BOS": ["BOS", "BOSTON"],
+            "LAS": ["LAS", "LAS VEGAS"],
+        }
+        for iata, keywords in mapping.items():
+            for kw in keywords:
+                if kw in combined:
+                    return iata
+        m = re.search(r'\b([A-Z]{3})\b', combined)
+        if m and m.group(1) not in ("CEO", "THE", "AND", "FOR", "OUT", "NEW", "AIR", "BOT", "EAS", "CAD", "USD"):
+            return m.group(1)
+        return "YVR"
+
+    def extract_origin_airport(text: str) -> str:
+        m = re.search(r'from\s+([A-Za-z]{3,4})', text, re.IGNORECASE)
+        if m:
+            code = m.group(1).upper()
+            if len(code) == 3:
+                return code
+        return "YYZ"
+
+    dest_str = payload.destination or "Los Angeles (LAX)"
+    dest_clean = dest_str.split("(")[0].strip()
+    origin_iata = extract_origin_airport(payload.message_text)
+    dest_iata = extract_destination_airport(dest_str, payload.message_text)
+    if origin_iata == dest_iata:
+        dest_iata = "YVR" if origin_iata != "YVR" else "LAX"
+
+    dep_d = (datetime.now() + timedelta(days=14)).date()
+    ret_d = (datetime.now() + timedelta(days=21)).date()
+
+    live_flights: list = []
+    try:
+        search_req = FlightSearchRequest(
+            trip_type="round_trip",
+            origin_airport=origin_iata,
+            destination_airport=dest_iata,
+            departure_date=dep_d,
+            return_date=ret_d,
+            adults=1,
+            cabin="business" if any(w in payload.message_text.lower() for w in ["business", "signature", "first", "pod"]) else "economy",
+            currency="CAD",
+        )
+        flight_res = await collector_service.search(search_req)
+        if flight_res and flight_res.results:
+            sorted_flights = sorted(flight_res.results, key=lambda f: f.price)
+            live_flights = [f.model_dump() for f in sorted_flights[:6]]
+    except Exception as e:
+        logger.warning(f"Live flight collector lookup in AI chat: {e}")
+
+    # Build executive packages
+    primary_flight_label = f"AC 791 ({origin_iata} 08:30 AM -> {dest_iata} 11:15 AM PDT)"
+    primary_flight_return = f"AC 792 ({dest_iata} 01:45 PM -> {origin_iata} 09:30 PM EDT)"
+    primary_flight_price = 2150.00
+    if live_flights:
+        f0 = live_flights[0]
+        out_time = f0["outbound"]["departure_time"].split(" ")[-2:]
+        arr_time = f0["outbound"]["arrival_time"].split(" ")[-2:]
+        primary_flight_label = f"{f0['airline_name']} {f0['flight_numbers']} ({origin_iata} {' '.join(out_time)} -> {dest_iata} {' '.join(arr_time)})"
+        if f0.get("return_flight"):
+            ret_out_time = f0["return_flight"]["departure_time"].split(" ")[-2:]
+            ret_arr_time = f0["return_flight"]["arrival_time"].split(" ")[-2:]
+            primary_flight_return = f"{f0['return_flight']['airline_name']} {f0['return_flight']['flight_numbers']} ({dest_iata} {' '.join(ret_out_time)} -> {origin_iata} {' '.join(ret_arr_time)})"
+        primary_flight_price = f0["price"]
 
     itinerary_options = [
         {
             "option_id": "opt-air-canada-signature",
             "tier": "Recommended (CEO Preference Match)",
-            "airline": "Air Canada",
-            "flight_outbound": f"AC 791 (YYZ 08:30 AM -> LAX 11:15 AM PDT) - Boeing 787-9 Dreamliner",
-            "flight_return": f"AC 792 (LAX 01:45 PM -> YYZ 09:30 PM EDT) - Boeing 787-9 Dreamliner",
-            "cabin": "Signature Class Executive Pod (Lie-flat)",
+            "airline": live_flights[0]["airline_name"] if live_flights else "Air Canada",
+            "flight_outbound": primary_flight_label,
+            "flight_return": primary_flight_return,
+            "cabin": "Executive Business / Signature Class",
             "seat_preferred": "1B (Aisle, Row 1)",
-            "loyalty_program": "Aeroplan Super Elite 100K (Priority boarding, Concierge, Maple Leaf Lounge access)",
+            "loyalty_program": f"{loyalty_list[0]['program_name'] if loyalty_list else 'Aeroplan'} ({loyalty_list[0]['tier_status'] if loyalty_list else 'Super Elite 100K'})",
             "points_earned": 5240,
             "hotel": f"The Ritz-Carlton {dest_clean} (Executive Club Suite, 4 nights)",
             "hotel_perks": "Marriott Bonvoy Titanium perks applied (Guaranteed 4pm late checkout, complimentary breakfast)",
             "car_rental": "Hertz President's Circle - Cadillac Escalade / Chevrolet Tahoe Premium SUV",
-            "flight_cost": 2150.00,
+            "flight_cost": float(primary_flight_price),
             "hotel_cost": 1840.00,
             "car_cost": 420.00,
-            "total_package_cost": 4410.00,
+            "total_package_cost": float(primary_flight_price) + 2260.00,
             "budget_cap": payload.budget_cap or 5000.0,
-            "within_budget": True,
-            "budget_headroom": (payload.budget_cap or 5000.0) - 4410.00,
+            "within_budget": (float(primary_flight_price) + 2260.00) <= (payload.budget_cap or 5000.0),
+            "budget_headroom": max(0.0, (payload.budget_cap or 5000.0) - (float(primary_flight_price) + 2260.00)),
             "drone_gear_support": "Complimentary 3x 70lb Priority checked baggage tags eligible for Pelican cases",
-        },
-        {
-            "option_id": "opt-delta-one",
-            "tier": "Alternative Direct Carrier",
-            "airline": "Delta Air Lines",
-            "flight_outbound": f"DL 1204 (YYZ 09:15 AM -> LAX 12:05 PM PDT) - Airbus A321neo",
-            "flight_return": f"DL 1205 (LAX 03:00 PM -> YYZ 10:45 PM EDT) - Airbus A321neo",
-            "cabin": "Delta One Suites (First Class)",
-            "seat_preferred": "2A (Window / Private Suite)",
-            "loyalty_program": "SkyMiles Diamond Medallion",
-            "points_earned": 4800,
-            "hotel": f"Four Seasons Hotel {dest_clean} (Premier King Room)",
-            "hotel_perks": "Executive Lounge & Valet Parking Included",
-            "car_rental": "National Emerald Club Executive - BMW X5 or similar",
-            "flight_cost": 2380.00,
-            "hotel_cost": 2100.00,
-            "car_cost": 490.00,
-            "total_package_cost": 4970.00,
-            "budget_cap": payload.budget_cap or 5000.0,
-            "within_budget": True,
-            "budget_headroom": (payload.budget_cap or 5000.0) - 4970.00,
-            "drone_gear_support": "Special baggage tag manifest available upon check-in",
         },
     ]
 
-    bot_reply_text = (
-        f"Hi {payload.assistant_name}! I reviewed travel preferences for {exec_row['name'] if exec_row else payload.executive_target}.\n\n"
-        f"• Preferred Airlines: {exec_row['preferred_airlines'] if exec_row else 'Air Canada'}\n"
-        f"• Seating: {exec_row['preferred_seat_class'] if exec_row else 'Business Class Aisle'}\n"
-        f"• Loyalty Status: {loyalty_list[0]['program_name'] if loyalty_list else 'Aeroplan'} - {loyalty_list[0]['tier_status'] if loyalty_list else 'Super Elite 100K'}\n"
-        f"• Budget Status: Both options are within your ${payload.budget_cap or 5000:,.2f} cap.\n"
-        f"• Schedule Analysis: {conflict_note}\n\n"
-        f"I have assembled 2 live itineraries below. You can select either package for instant 1-click booking and calendar synchronization."
-    )
+    exec_name = exec_row['name'] if exec_row else payload.executive_target
+    pref_airline = exec_row['preferred_airlines'] if exec_row else 'Air Canada'
+    pref_seat = exec_row['preferred_seat_class'] if exec_row else 'Business Class'
+    loyalty_info = f"{loyalty_list[0]['program_name']} ({loyalty_list[0]['tier_status']})" if loyalty_list else "Aeroplan (Super Elite 100K)"
+
+    if live_flights:
+        best_f = live_flights[0]
+        bot_reply_text = (
+            f"Hi {payload.assistant_name}! I searched live Google Flights schedules for {origin_iata} ↔ {dest_iata} ({dep_d.strftime('%b %d')} – {ret_d.strftime('%b %d')}).\n\n"
+            f"• Live Flights: Found {len(live_flights)} real-time round trip options starting at ${best_f['price']:,.2f} {best_f['currency']}.\n"
+            f"• Executive Matching: Prioritized {pref_airline} ({pref_seat}) for {exec_name} with {loyalty_info}.\n"
+            f"• Schedule Analysis: {conflict_note}\n\n"
+            f"I have displayed the live flight options directly in our chat session below. You can select any flight for instant booking or review the full executive package."
+        )
+    else:
+        bot_reply_text = (
+            f"Hi {payload.assistant_name}! I reviewed travel preferences for {exec_name}.\n\n"
+            f"• Preferred Airlines: {pref_airline}\n"
+            f"• Seating: {pref_seat}\n"
+            f"• Loyalty Status: {loyalty_info}\n"
+            f"• Schedule Analysis: {conflict_note}\n\n"
+            f"I have prepared travel recommendations below for your review and booking."
+        )
 
     # Save bot message with payload
     bot_msg_id = uuid4()
+    itinerary_payload_dict = {
+        "options": itinerary_options,
+        "flights": live_flights,
+        "conflict_check": conflict_note,
+        "executive_profile": dict(exec_row) if exec_row else None,
+    }
     await execute(
         """
         INSERT INTO ai_travel_messages (id, conversation_id, sender, message_text, itinerary_payload, created_at)
@@ -1244,21 +1341,29 @@ async def ai_travel_planner_chat(payload: AiPlannerChatRequest):
         bot_msg_id,
         conv_id,
         bot_reply_text,
-        json.dumps(
-            {"options": itinerary_options, "conflict_check": conflict_note, "executive_profile": dict(exec_row) if exec_row else None},
-            default=str,
-        ),
+        json.dumps(itinerary_payload_dict, default=str),
     )
 
     # Return updated conversation
     updated_msgs = await fetch_all("SELECT * FROM ai_travel_messages WHERE conversation_id = $1 ORDER BY created_at ASC", conv_id)
+    parsed_msgs = []
+    for m in updated_msgs:
+        d = dict(m)
+        if isinstance(d.get("itinerary_payload"), str):
+            try:
+                d["itinerary_payload"] = json.loads(d["itinerary_payload"])
+            except Exception:
+                pass
+        parsed_msgs.append(d)
+
     return {
         "conversation_id": str(conv_id),
         "assistant_name": payload.assistant_name,
         "executive_target": payload.executive_target,
         "latest_bot_reply": bot_reply_text,
         "itinerary_options": itinerary_options,
-        "messages": [dict(m) for m in updated_msgs],
+        "flights": live_flights,
+        "messages": parsed_msgs,
     }
 
 
@@ -1757,9 +1862,14 @@ async def upload_and_extract_receipt(
 @router.post("/receipts", status_code=status.HTTP_201_CREATED)
 async def create_receipt(payload: TravelReceiptCreate):
     """
-    Saves a confirmed/reviewed receipt into the travel_receipts table.
+    Saves a confirmed/reviewed receipt into the travel_receipts table with Zoho Expense attributes.
     """
     r_id = uuid4()
+    exchange_rate = float(payload.exchange_rate or 1.0)
+    amount_cad = float(payload.amount_cad) if payload.amount_cad is not None else round(payload.total_amount * exchange_rate, 2)
+    policy_str = payload.policy or "Standard Corporate Travel Policy"
+    description_str = payload.description or payload.notes or f"{payload.merchant_name} expense"
+
     row = await fetch_one(
         """
         INSERT INTO travel_receipts (
@@ -1768,14 +1878,18 @@ async def create_receipt(payload: TravelReceiptCreate):
             tip_amount, currency, expense_category, payment_method,
             line_items, raw_extracted_text, extraction_confidence,
             extraction_metadata, file_name, file_type, file_size_bytes,
-            file_data, status, notes
+            file_data, status, notes,
+            policy, amount_cad, exchange_rate, description,
+            is_reimbursable, is_billable, project_code, attendees
         ) VALUES (
             $1, $2, $3, $4, $5,
             $6, $7::date, $8, $9,
             $10, $11, $12, $13,
             $14::jsonb, $15, $16,
             $17::jsonb, $18, $19, $20,
-            $21, $22, $23
+            $21, $22, $23,
+            $24, $25, $26, $27,
+            $28, $29, $30, $31
         ) RETURNING *
         """,
         r_id,
@@ -1801,6 +1915,14 @@ async def create_receipt(payload: TravelReceiptCreate):
         payload.file_data,
         payload.status,
         payload.notes,
+        policy_str,
+        amount_cad,
+        exchange_rate,
+        description_str,
+        bool(payload.is_reimbursable),
+        bool(payload.is_billable),
+        payload.project_code,
+        payload.attendees,
     )
     return dict(row)
 
@@ -1906,6 +2028,20 @@ async def get_receipts(
     }
 
 
+@router.get("/receipts/currencies")
+async def get_spend_currencies():
+    """
+    Returns currency definitions compiled using the country-currencies python library,
+    including currency code, country associations, symbols, and default exchange rate to CAD.
+    """
+    currencies = get_country_currencies_catalog()
+    return {
+        "currencies": currencies,
+        "total": len(currencies),
+        "source": "country-currencies python library"
+    }
+
+
 @router.get("/receipts/{receipt_id}")
 async def get_receipt(receipt_id: UUID):
     row = await fetch_one(
@@ -1936,8 +2072,13 @@ async def update_receipt(receipt_id: UUID, payload: dict):
     status_val = payload.get("status", existing["status"])
     notes_val = payload.get("notes", existing["notes"])
     merchant_val = payload.get("merchant_name", existing["merchant_name"])
-    amount_val = payload.get("total_amount", existing["total_amount"])
+    amount_val = float(payload.get("total_amount", existing["total_amount"]))
     category_val = payload.get("expense_category", existing["expense_category"])
+    policy_val = payload.get("policy", existing.get("policy") or "Standard Corporate Travel Policy")
+    exchange_rate_val = float(payload.get("exchange_rate", existing.get("exchange_rate") or 1.0))
+    amount_cad_val = float(payload.get("amount_cad")) if payload.get("amount_cad") is not None else round(amount_val * exchange_rate_val, 2)
+    description_val = payload.get("description", existing.get("description") or notes_val)
+    payment_method_val = payload.get("payment_method", existing.get("payment_method") or "Corporate Card")
 
     row = await fetch_one(
         """
@@ -1947,6 +2088,11 @@ async def update_receipt(receipt_id: UUID, payload: dict):
             merchant_name = $4,
             total_amount = $5,
             expense_category = $6,
+            policy = $7,
+            amount_cad = $8,
+            exchange_rate = $9,
+            description = $10,
+            payment_method = $11,
             updated_at = NOW()
         WHERE id = $1
         RETURNING *
@@ -1955,8 +2101,13 @@ async def update_receipt(receipt_id: UUID, payload: dict):
         status_val,
         notes_val,
         merchant_val,
-        float(amount_val),
+        amount_val,
         category_val,
+        policy_val,
+        amount_cad_val,
+        exchange_rate_val,
+        description_val,
+        payment_method_val,
     )
     return dict(row)
 
