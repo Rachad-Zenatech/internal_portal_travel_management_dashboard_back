@@ -1349,11 +1349,29 @@ async def ai_planner_auto_book(payload: AiAutoBookRequest):
 # 12. Vehicle Library & Seating Capacity Endpoints
 # ---------------------------------------------------------------------------
 @router.get("/vehicles")
-async def list_vehicles(event_id: Optional[UUID] = Query(None)):
+async def list_vehicles(
+    event_id: Optional[UUID] = Query(None),
+    user_email: Optional[str] = Query(None),
+    user_name: Optional[str] = Query(None),
+    is_admin_override: bool = Query(False),
+):
     """
-    Returns all ground transport vehicles in the fleet library with their exact
-    amount of seats, occupancy statistics, and interactive seat map layout.
+    Returns ground transport vehicles in the fleet library.
+    - If user is a regular attendee (not CEO/lead/admin), only returns vehicles assigned to their trip(s).
+    - If user is CEO, Lead Coordinator, or Admin (is_admin_override=True), returns global fleet.
+    - Highlights the specific seat assigned to the user if any.
     """
+    user_event_ids = []
+    if user_email and not is_admin_override:
+        # Check if user is a trip lead or executive assistant
+        is_exec = any(k in (user_email.lower()) for k in ["ceo", "vanessa", "sajjad", "admin", "marcus"])
+        if not is_exec:
+            att_rows = await fetch_all(
+                "SELECT DISTINCT event_id FROM event_attendees WHERE LOWER(attendee_email) = LOWER($1)",
+                user_email.strip(),
+            )
+            user_event_ids = [r["event_id"] for r in att_rows if r.get("event_id")]
+
     query = """
         SELECT v.*,
                e.title as event_title,
@@ -1363,12 +1381,27 @@ async def list_vehicles(event_id: Optional[UUID] = Query(None)):
         FROM travel_vehicles v
         LEFT JOIN travel_events e ON v.assigned_event_id = e.id
     """
+    params = []
+    where_clauses = []
+
     if event_id:
-        rows = await fetch_all(query + " WHERE v.assigned_event_id = $1 ORDER BY v.seating_capacity DESC", event_id)
-    else:
-        rows = await fetch_all(query + " ORDER BY v.created_at DESC, v.seating_capacity DESC")
+        params.append(event_id)
+        where_clauses.append(f"v.assigned_event_id = ${len(params)}")
+    elif user_event_ids:
+        # Constrain to events where user is registered as attendee
+        where_clauses.append(f"v.assigned_event_id = ANY(${len(params) + 1}::uuid[])")
+        params.append(user_event_ids)
+
+    if where_clauses:
+        query += " WHERE " + " AND ".join(where_clauses)
+
+    query += " ORDER BY v.created_at DESC, v.seating_capacity DESC"
+    rows = await fetch_all(query, *params) if params else await fetch_all(query)
 
     results = []
+    normalized_name = (user_name or "").strip().lower()
+    normalized_email = (user_email or "").strip().lower()
+
     for r in rows:
         item = dict(r)
         layout = item.get("seat_layout") or []
@@ -1381,16 +1414,28 @@ async def list_vehicles(event_id: Optional[UUID] = Query(None)):
         # Count occupied seats vs available seats
         occupied = 0
         total_seats = int(item.get("seating_capacity") or 5)
+        user_assigned_seat = None
+
         for row in layout:
             for s in row.get("seats", []):
-                stype = s.get("type", "")
                 occ = s.get("occupant", "")
                 if occ and occ.lower() not in ["empty", "available", "fold-flat"]:
                     occupied += 1
+                    # Check if current user is sitting here
+                    occ_lower = occ.lower()
+                    if (normalized_name and (normalized_name in occ_lower or occ_lower in normalized_name)) or \
+                       (normalized_email and (normalized_email.split("@")[0] in occ_lower)):
+                        user_assigned_seat = {
+                            "position": s.get("position"),
+                            "row": row.get("row"),
+                            "occupant": occ,
+                            "type": s.get("type"),
+                        }
 
         item["occupied_seats_count"] = occupied
         item["available_seats_count"] = max(0, total_seats - occupied)
         item["seat_layout"] = layout
+        item["user_assigned_seat"] = user_assigned_seat
 
         passengers = item.get("current_passengers") or []
         if isinstance(passengers, str):
