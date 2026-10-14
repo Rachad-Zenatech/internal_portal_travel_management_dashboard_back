@@ -809,8 +809,27 @@ async def delete_luggage_manifest(manifest_id: UUID):
 # ---------------------------------------------------------------------------
 @router.get("/executives")
 async def list_executives():
-    """Returns all executive profiles with their associated loyalty programs."""
-    exec_rows = await fetch_all("SELECT * FROM executive_profiles ORDER BY name ASC")
+    """Returns all executive profiles with their associated loyalty programs, dynamically syncing title and name from users (Microsoft Graph sync)."""
+    exec_rows = await fetch_all("""
+        SELECT 
+            e.id,
+            COALESCE(u.full_name, e.name) as name,
+            e.email,
+            COALESCE(u.job_title, e.title) as title,
+            e.assigned_ea_name,
+            e.assigned_ea_email,
+            e.preferred_airlines,
+            e.preferred_seat_class,
+            e.preferred_hotel_chains,
+            e.preferred_car_rental,
+            e.home_time_zone,
+            e.notes,
+            e.created_at,
+            e.updated_at
+        FROM executive_profiles e
+        LEFT JOIN users u ON LOWER(u.email) = LOWER(e.email)
+        ORDER BY name ASC
+    """)
     loyalty_rows = await fetch_all("SELECT * FROM loyalty_programs ORDER BY program_name ASC")
 
     # Map loyalty by executive_id
@@ -2506,6 +2525,24 @@ async def get_receipts(
         item = dict(r)
         if item.get("transaction_date"):
             item["transaction_date"] = str(item["transaction_date"])
+        
+        # Parse JSON fields into actual Python structures so frontend receives arrays/objects
+        if isinstance(item.get("line_items"), str):
+            try:
+                item["line_items"] = json.loads(item["line_items"])
+            except Exception:
+                item["line_items"] = []
+        elif not item.get("line_items"):
+            item["line_items"] = []
+
+        if isinstance(item.get("extraction_metadata"), str):
+            try:
+                item["extraction_metadata"] = json.loads(item["extraction_metadata"])
+            except Exception:
+                item["extraction_metadata"] = {}
+        elif not item.get("extraction_metadata"):
+            item["extraction_metadata"] = {}
+
         amt = float(item.get("total_amount") or 0.0)
         total_amount += amt
         s = item.get("status")
@@ -2547,6 +2584,23 @@ async def get_receipt(receipt_id: UUID):
     item = dict(row)
     if item.get("transaction_date"):
         item["transaction_date"] = str(item["transaction_date"])
+    
+    if isinstance(item.get("line_items"), str):
+        try:
+            item["line_items"] = json.loads(item["line_items"])
+        except Exception:
+            item["line_items"] = []
+    elif not item.get("line_items"):
+        item["line_items"] = []
+
+    if isinstance(item.get("extraction_metadata"), str):
+        try:
+            item["extraction_metadata"] = json.loads(item["extraction_metadata"])
+        except Exception:
+            item["extraction_metadata"] = {}
+    elif not item.get("extraction_metadata"):
+        item["extraction_metadata"] = {}
+
     return item
 
 
