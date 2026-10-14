@@ -23,10 +23,21 @@ CREATE INDEX IF NOT EXISTS idx_notifications_user_id ON notifications(user_id);
 CREATE INDEX IF NOT EXISTS idx_notifications_is_read ON notifications(is_read);
 """
 
+ALTER_DDL = """
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sender_name VARCHAR(255);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS sender_avatar VARCHAR(500);
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS attachments JSONB;
+ALTER TABLE notifications ALTER COLUMN user_id TYPE VARCHAR(255) USING user_id::text;
+"""
+
 async def ensure_notifications_schema() -> None:
     pool = get_pool()
     async with pool.acquire() as conn:
         await conn.execute(DDL)
+        try:
+            await conn.execute(ALTER_DDL)
+        except Exception:
+            pass
 
 if __name__ == "__main__":
     from dotenv import load_dotenv
