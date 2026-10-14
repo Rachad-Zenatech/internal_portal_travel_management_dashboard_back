@@ -43,6 +43,7 @@ from tools.observability import router as observability_router
 from tools.log_router import router as log_router
 from tools.graph_router import router as graph_router
 from tools.travel_router import router as travel_router
+from tools.flight_router import router as flight_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, ask_gemini, ask_gemini_stream, sync_mcp_tools_to_vector_db
@@ -80,6 +81,8 @@ async def lifespan(app: FastAPI):
             await setup_trip_schedule_schema()
             from postgresql_db.setup_receipts_schema import setup_receipts_schema
             await setup_receipts_schema()
+            from postgresql_db.setup_flight_schema import setup as setup_flight_schema
+            await setup_flight_schema()
         except Exception as schema_err:
             logger.warning(f"Schema verification note: {schema_err}")
     except Exception:
@@ -260,6 +263,7 @@ app.include_router(observability_router, prefix="/api", tags=["Observability"])
 app.include_router(graph_router, prefix="/api", tags=["Microsoft Graph"], dependencies=authenticated)
 # Travel Management API (already prefixed with /api/travel)
 app.include_router(travel_router)
+app.include_router(flight_router)
 
 
 # --- Session Middleware ---
