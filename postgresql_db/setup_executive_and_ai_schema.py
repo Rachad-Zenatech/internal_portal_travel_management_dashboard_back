@@ -380,44 +380,30 @@ Here are the selected premium options:',
 END $$;
 """
 
-async def seed_all_executives_and_staff(conn):
-    """Ensures all company executives, engineers, assistants, and operations personnel exist in PostgreSQL."""
-    staff_members = [
-        ("Michael Vance (CEO)", "ceo@zenatech.com", "Chief Executive Officer", "Vanessa", "vanessa@zenatech.com", "Air Canada, Delta", "Business Class (Row 1-2, Aisle)", "Four Seasons, Ritz-Carlton", "Hertz President's Circle Escalade SUV", "America/Toronto", "CEO corporate travel profile"),
-        ("Vanessa (Executive Assistant)", "vanessa@zenatech.com", "Executive Assistant to CEO", "Vanessa", "vanessa@zenatech.com", "Air Canada, Delta", "Comfort+ / Business", "Marriott Bonvoy", "National Emerald Club", "America/Toronto", "Primary EA managing executive travel and itineraries"),
-        ("Rachad Quintyne", "rachad.quintyne@zenatech.com", "Junior Process Automation Engineer", "Vanessa", "vanessa@zenatech.com", "Air Canada, United", "Business / Premium Economy", "Marriott Bonvoy, Westin", "Hertz President's Circle - Suburban", "America/Toronto", "Enterprise platforms and drone fleet telemetry"),
-        ("Alvin Tsang", "alvin.tsang@zenatech.com", "Junior Process Automation Engineer", "Vanessa", "vanessa@zenatech.com", "Air Canada, Delta", "Premium Economy", "Marriott Bonvoy", "Enterprise Plus", "America/Toronto", "Flight control systems and payload avionics"),
-        ("Sajjad (VP Engineering)", "sajjad@zenatech.com", "VP Engineering & Autonomous Systems", "Vanessa", "vanessa@zenatech.com", "Air Canada, United Airlines", "Premium Economy / Business", "Marriott Bonvoy, Westin", "National Emerald Executive", "America/Toronto", "VP Engineering overseeing autonomous systems"),
-        ("Jim (VP Operations)", "jim@zenatech.com", "VP Operations & Infrastructure", "Pat", "pat@zenatech.com", "Delta, Air Canada", "Aisle Seat (Row 3-5)", "Hilton Honors, Hyatt Regency", "Hertz Gold Plus", "America/Chicago", "Oversees field operations, test facilities, and ground logistics"),
-        ("Simon (VP Hardware)", "simon@zenatech.com", "VP Corporate Development & Finance", "Vanessa", "vanessa@zenatech.com", "Air Canada, British Airways", "Business Class", "Marriott Bonvoy, Fairmont", "Avis Preferred", "America/Toronto", "Corporate development, finance, and capital allocations"),
-        ("Phil (VP Flight Testing)", "phil@zenatech.com", "Head of Drone Hardware & Production", "Pat", "pat@zenatech.com", "United, Air Canada", "Exit Row / Economy Plus", "Marriott Bonvoy, Courtyard", "Enterprise Rent-A-Car (Cargo Van / SUV)", "America/Los_Angeles", "Flight testing director, customs ATA carnets, and battery transports"),
-        ("Linda (VP Partnerships)", "linda@zenatech.com", "VP Global Marketing & Events", "Pat", "pat@zenatech.com", "Air Canada, American Airlines", "Business Class", "Marriott Bonvoy, W Hotels", "Hertz President Circle", "America/New_York", "Global marketing, partnerships, and media relations"),
-        ("Marcus Vance (Ops Chauffeur)", "marcus@zenatech.com", "Operations Chauffeur & Logistics Lead", "Pat", "pat@zenatech.com", "Southwest, Delta", "Standard", "Holiday Inn Express", "Enterprise Commercial Van Fleet", "America/Toronto", "Lead operations chauffeur and equipment transport coordinator"),
-        ("Pat (Operations)", "pat@zenatech.com", "Central Operations & Fleet Dispatch", "Pat", "pat@zenatech.com", "Delta, United", "Main Cabin", "Hilton Garden Inn", "National Emerald Club", "America/Chicago", "Central dispatch coordinator for vehicle transport and trip logistics"),
-    ]
-
-    sql = """
-    INSERT INTO executive_profiles (
-        name, email, title, assigned_ea_name, assigned_ea_email,
-        preferred_airlines, preferred_seat_class, preferred_hotel_chains,
-        preferred_car_rental, home_time_zone, notes, updated_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW())
-    ON CONFLICT (email) DO UPDATE SET
-        name = EXCLUDED.name,
-        title = EXCLUDED.title,
-        assigned_ea_name = EXCLUDED.assigned_ea_name,
-        assigned_ea_email = EXCLUDED.assigned_ea_email,
-        preferred_airlines = EXCLUDED.preferred_airlines,
-        preferred_seat_class = EXCLUDED.preferred_seat_class,
-        preferred_hotel_chains = EXCLUDED.preferred_hotel_chains,
-        preferred_car_rental = EXCLUDED.preferred_car_rental,
-        home_time_zone = EXCLUDED.home_time_zone,
-        notes = EXCLUDED.notes,
-        updated_at = NOW();
+async def sync_executives_from_database(conn):
     """
-    for m in staff_members:
-        await conn.execute(sql, *m)
-    logger.info("Seeded all company executive and staff profiles in PostgreSQL successfully!")
+    Dynamically synchronizes executive profiles from the users table in PostgreSQL.
+    Staff members, employees, and executive positions originate directly from the database table 
+    (populated via Microsoft Entra ID / Microsoft Graph SSO), NOT hard-coded in Python scripts.
+    """
+    await conn.execute("""
+        INSERT INTO executive_profiles (
+            name, email, title, home_time_zone, updated_at
+        )
+        SELECT 
+            u.full_name,
+            u.email,
+            COALESCE(u.job_title, 'Staff Member'),
+            'America/Toronto',
+            NOW()
+        FROM users u
+        WHERE u.email IS NOT NULL AND u.full_name IS NOT NULL
+        ON CONFLICT (email) DO UPDATE SET
+            name = EXCLUDED.name,
+            title = COALESCE(EXCLUDED.title, executive_profiles.title),
+            updated_at = NOW();
+    """)
+    logger.info("Synchronized executive profiles dynamically from the users table in PostgreSQL.")
 
 
 async def setup_executive_and_ai_schema():
@@ -426,7 +412,7 @@ async def setup_executive_and_ai_schema():
     async with pool.acquire() as conn:
         await conn.execute(UPGRADE_SQL)
         await conn.execute(SEED_DATA_SQL)
-        await seed_all_executives_and_staff(conn)
+        await sync_executives_from_database(conn)
     logger.info("Executive, AI Travel Planner & Scraper schema initialized successfully!")
 
 if __name__ == "__main__":
