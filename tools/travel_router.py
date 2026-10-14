@@ -5,6 +5,7 @@ from typing import List, Optional
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query, status, File, UploadFile, Form
+from pydantic import BaseModel
 
 from postgresql_db.database import fetch_all, fetch_one, execute
 from services.receipt_extractor import extract_receipt_data
@@ -275,8 +276,41 @@ async def get_event(event_id: UUID):
         raise HTTPException(status_code=404, detail="Event not found")
     await ensure_testing_attendees_for_event(event_id)
     attendees = await fetch_all(
-        "SELECT * FROM event_attendees WHERE event_id = $1 ORDER BY created_at ASC", event_id
+        """
+        SELECT ea.*,
+               COALESCE(tb.booking_reference, '') as booking_reference,
+               COALESCE(tb.carrier_airline, '') as carrier_airline,
+               COALESCE(tb.flight_numbers, ea.flight_details) as flight_numbers,
+               COALESCE(tb.seat_assignment, '') as seat_assignment,
+               COALESCE(tb.origin_city, '') as origin_city,
+               COALESCE(tb.destination_city, '') as destination_city,
+               tb.departure_date as departure_date,
+               tb.return_date as return_date,
+               COALESCE(tb.status, 'confirmed') as booking_status,
+               tb.requires_drone_luggage as booking_requires_drone_luggage,
+               tb.pelican_case_tag as booking_pelican_case_tag
+        FROM event_attendees ea
+        LEFT JOIN LATERAL (
+            SELECT * FROM travel_bookings b
+            WHERE LOWER(b.traveler_email) = LOWER(ea.attendee_email)
+            ORDER BY b.departure_date ASC
+            LIMIT 1
+        ) tb ON true
+        WHERE ea.event_id = $1
+        ORDER BY ea.created_at ASC
+        """,
+        event_id,
     )
+
+    attendees_list = []
+    for a in attendees:
+        item = dict(a)
+        if item.get("departure_date"):
+            item["departure_date"] = str(item["departure_date"])
+        if item.get("return_date"):
+            item["return_date"] = str(item["return_date"])
+        attendees_list.append(item)
+
     budgets = await fetch_all(
         "SELECT * FROM travel_budgets WHERE event_id = $1", event_id
     )
@@ -292,7 +326,7 @@ async def get_event(event_id: UUID):
 
     return {
         "event": dict(event),
-        "attendees": [dict(a) for a in attendees],
+        "attendees": attendees_list,
         "budgets": [dict(b) for b in budgets],
         "drone_gear": [dict(g) for g in gear],
         "special_luggage": [dict(l) for l in luggage],
@@ -339,9 +373,40 @@ async def delete_event(event_id: UUID):
 @router.get("/events/{event_id}/attendees")
 async def list_event_attendees(event_id: UUID):
     attendees = await fetch_all(
-        "SELECT * FROM event_attendees WHERE event_id = $1 ORDER BY attendee_name ASC", event_id
+        """
+        SELECT ea.*,
+               COALESCE(tb.booking_reference, '') as booking_reference,
+               COALESCE(tb.carrier_airline, '') as carrier_airline,
+               COALESCE(tb.flight_numbers, ea.flight_details) as flight_numbers,
+               COALESCE(tb.seat_assignment, '') as seat_assignment,
+               COALESCE(tb.origin_city, '') as origin_city,
+               COALESCE(tb.destination_city, '') as destination_city,
+               tb.departure_date as departure_date,
+               tb.return_date as return_date,
+               COALESCE(tb.status, 'confirmed') as booking_status,
+               tb.requires_drone_luggage as booking_requires_drone_luggage,
+               tb.pelican_case_tag as booking_pelican_case_tag
+        FROM event_attendees ea
+        LEFT JOIN LATERAL (
+            SELECT * FROM travel_bookings b
+            WHERE LOWER(b.traveler_email) = LOWER(ea.attendee_email)
+            ORDER BY b.departure_date ASC
+            LIMIT 1
+        ) tb ON true
+        WHERE ea.event_id = $1
+        ORDER BY ea.attendee_name ASC
+        """,
+        event_id,
     )
-    return [dict(a) for a in attendees]
+    result = []
+    for a in attendees:
+        item = dict(a)
+        if item.get("departure_date"):
+            item["departure_date"] = str(item["departure_date"])
+        if item.get("return_date"):
+            item["return_date"] = str(item["return_date"])
+        result.append(item)
+    return result
 
 
 @router.post("/events/{event_id}/attendees", status_code=status.HTTP_201_CREATED)
@@ -371,6 +436,79 @@ async def add_event_attendee(event_id: UUID, payload: EventAttendeeCreate):
         payload.notes,
     )
     return dict(row)
+
+
+class AttendeeFlightUpdate(BaseModel):
+    carrier_airline: Optional[str] = None
+    flight_numbers: Optional[str] = None
+    seat_assignment: Optional[str] = None
+    booking_reference: Optional[str] = None
+    origin_city: Optional[str] = None
+    destination_city: Optional[str] = None
+    flight_details: Optional[str] = None
+    lodging_details: Optional[str] = None
+
+
+@router.put("/attendees/{attendee_id}/flight")
+async def update_attendee_flight(attendee_id: UUID, payload: AttendeeFlightUpdate):
+    att = await fetch_one("SELECT * FROM event_attendees WHERE id = $1", attendee_id)
+    if not att:
+        raise HTTPException(status_code=404, detail="Attendee not found")
+
+    new_flight_details = payload.flight_numbers or payload.flight_details or att["flight_details"]
+    new_lodging_details = payload.lodging_details or att["lodging_details"]
+
+    await execute(
+        "UPDATE event_attendees SET flight_details = $2, lodging_details = $3 WHERE id = $1",
+        attendee_id, new_flight_details, new_lodging_details
+    )
+
+    # Sync into travel_bookings if booking reference or airline provided
+    if payload.carrier_airline or payload.flight_numbers or payload.seat_assignment or payload.booking_reference:
+        existing_booking = await fetch_one(
+            "SELECT * FROM travel_bookings WHERE LOWER(traveler_email) = LOWER($1)",
+            att["attendee_email"]
+        )
+        if existing_booking:
+            await execute(
+                """
+                UPDATE travel_bookings
+                SET carrier_airline = COALESCE($2, carrier_airline),
+                    flight_numbers = COALESCE($3, flight_numbers),
+                    seat_assignment = COALESCE($4, seat_assignment),
+                    booking_reference = COALESCE($5, booking_reference),
+                    origin_city = COALESCE($6, origin_city),
+                    destination_city = COALESCE($7, destination_city)
+                WHERE id = $1
+                """,
+                existing_booking["id"],
+                payload.carrier_airline,
+                payload.flight_numbers,
+                payload.seat_assignment,
+                payload.booking_reference,
+                payload.origin_city,
+                payload.destination_city
+            )
+        else:
+            await execute(
+                """
+                INSERT INTO travel_bookings (
+                    traveler_name, traveler_email, carrier_airline, flight_numbers,
+                    seat_assignment, booking_reference, origin_city, destination_city,
+                    status
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'confirmed')
+                """,
+                att["attendee_name"],
+                att["attendee_email"],
+                payload.carrier_airline or "Air Canada",
+                payload.flight_numbers or new_flight_details,
+                payload.seat_assignment or "Standard",
+                payload.booking_reference or "CONF-TRIP",
+                payload.origin_city or "Origin Airport",
+                payload.destination_city or "Destination Airport"
+            )
+
+    return {"message": "Flight booking updated successfully", "attendee_id": str(attendee_id)}
 
 
 @router.delete("/attendees/{attendee_id}", status_code=status.HTTP_204_NO_CONTENT)
