@@ -1543,16 +1543,87 @@ async def list_vehicles(
     return results
 
 
+@router.get("/vehicles/catalog")
+async def get_vehicle_catalog():
+    """
+    Returns the comprehensive vehicle spec catalog from PostgreSQL.
+    Includes:
+    - distinct makes with their benchmark rates and suggested rates
+    - all catalog models with seating capacities, cargo cases, and vehicle class
+    - common models marked for 1-click autocomplete
+    """
+    makes_rows = await fetch_all("""
+        SELECT make, default_daily_rate, rate_range, suggested_rates
+        FROM (
+            SELECT make, default_daily_rate, rate_range, suggested_rates,
+                   ROW_NUMBER() OVER (PARTITION BY make ORDER BY default_daily_rate DESC) as rn
+            FROM vehicle_spec_catalog
+        ) sub
+        WHERE rn = 1
+        ORDER BY make ASC;
+    """)
+    models_rows = await fetch_all("""
+        SELECT make, model, category, vehicle_class, seating_capacity,
+               cargo_cases_capacity, default_daily_rate, rate_range,
+               is_common_model, preferred_agency
+        FROM vehicle_spec_catalog
+        ORDER BY make ASC, model ASC;
+    """)
+    common_models_rows = await fetch_all("""
+        SELECT DISTINCT model
+        FROM vehicle_spec_catalog
+        WHERE is_common_model = TRUE
+        ORDER BY model ASC;
+    """)
+
+    makes_list = []
+    for r in makes_rows:
+        suggested = r["suggested_rates"]
+        if isinstance(suggested, str):
+            try:
+                suggested = json.loads(suggested)
+            except Exception:
+                suggested = []
+        def_rate = float(r["default_daily_rate"])
+        makes_list.append({
+            "make": r["make"],
+            "default_daily_rate": def_rate,
+            "rate_range": r["rate_range"],
+            "suggested_rates": suggested or [
+                round(def_rate * 0.8),
+                round(def_rate),
+                round(def_rate * 1.15),
+                round(def_rate * 1.3),
+            ],
+        })
+
+    models_list = [dict(m) for m in models_rows]
+    common_models = [c["model"] for c in common_models_rows]
+
+    return {
+        "makes": makes_list,
+        "models": models_list,
+        "common_models": common_models,
+    }
+
+
 @router.get("/vehicles/models")
 async def get_models_for_make(
     make: str = Query(..., description="Vehicle Make (e.g. Chevrolet, Ford, Cadillac)"),
 ):
     """
-    Returns registered vehicle models for a given Make via NHTSA vPIC database.
+    Returns registered vehicle models for a given Make, querying the PostgreSQL catalog
+    first, and supplementing with NHTSA vPIC database models.
     """
+    db_models = await fetch_all(
+        "SELECT model FROM vehicle_spec_catalog WHERE LOWER(make) = LOWER($1) ORDER BY model ASC",
+        make.strip()
+    )
+    db_model_names = [r["model"] for r in db_models]
+
     raw_models = query_nhtsa_make_models(make)
-    names = []
-    seen = set()
+    names = list(db_model_names)
+    seen = set(m.lower() for m in names)
     for m in raw_models:
         name = m.get("Model_Name", "").strip()
         if name and name.lower() not in seen:
@@ -1569,11 +1640,72 @@ async def lookup_specs(
     vin: Optional[str] = Query(None, description="Optional 17-digit VIN to decode via free U.S. NHTSA vPIC API"),
 ):
     """
-    Free Vehicle Library Spec Lookup:
-    Queries the built-in corporate fleet catalog and the free U.S. NHTSA vPIC public API.
-    Returns the exact amount of seats, seating layout configuration, and cargo allowance.
+    Vehicle Library Spec Lookup:
+    Queries the PostgreSQL database catalog first. If not found or if VIN provided,
+    queries the NHTSA vPIC API and persists the discovered spec into PostgreSQL.
     """
-    return lookup_vehicle_specs(make, model, vin)
+    clean_make = make.strip().title()
+    clean_model = (model or "").strip()
+
+    # 1. Check PostgreSQL vehicle_spec_catalog first
+    if clean_model:
+        db_spec = await fetch_one(
+            """
+            SELECT * FROM vehicle_spec_catalog
+            WHERE LOWER(make) = LOWER($1)
+              AND (LOWER(model) = LOWER($2) OR LOWER(model) LIKE '%' || LOWER($2) || '%' OR LOWER($2) LIKE '%' || LOWER(model) || '%')
+            LIMIT 1
+            """,
+            clean_make, clean_model
+        )
+        if db_spec:
+            from services.vehicle_specs_library import generate_dynamic_seat_layout
+            seats = int(db_spec["seating_capacity"])
+            v_class = db_spec["vehicle_class"]
+            layout = generate_dynamic_seat_layout(seats, v_class)
+            seat_config_desc = f"{seats}-Passenger (" + "-".join(str(len(r["seats"])) for r in layout) + " Configuration)"
+            return {
+                "make": db_spec["make"],
+                "model": db_spec["model"],
+                "amount_of_seats": seats,
+                "seat_configuration": seat_config_desc,
+                "rows": len(layout),
+                "vehicle_class": v_class,
+                "rental_tier": "Database Corporate Fleet Spec",
+                "cargo_pelican_capacity": int(db_spec["cargo_cases_capacity"]),
+                "luggage_capacity_bags": seats + 2,
+                "source": "PostgreSQL Corporate Vehicle Database",
+                "default_seat_layout": layout,
+            }
+
+    # 2. Otherwise query NHTSA vPIC API
+    spec = lookup_vehicle_specs(make, model, vin)
+
+    # 3. Cache discovered vehicle into PostgreSQL vehicle_spec_catalog
+    try:
+        if spec.get("make") and spec.get("model") and spec.get("amount_of_seats"):
+            await execute(
+                """
+                INSERT INTO vehicle_spec_catalog (
+                    make, model, category, vehicle_class, seating_capacity,
+                    cargo_cases_capacity, default_daily_rate, rate_range,
+                    is_common_model, preferred_agency, updated_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, 'Discovered Spec', NOW())
+                ON CONFLICT (make, model) DO NOTHING
+                """,
+                spec["make"],
+                spec["model"],
+                f"{spec['make']} Fleet",
+                spec.get("vehicle_class", "Passenger Vehicle"),
+                int(spec["amount_of_seats"]),
+                int(spec.get("cargo_pelican_capacity", 4)),
+                180.00,
+                "$140 - $220/day",
+            )
+    except Exception as e:
+        logger.warning(f"Could not cache spec to database: {e}")
+
+    return spec
 
 
 @router.post("/vehicles", status_code=status.HTTP_201_CREATED)
