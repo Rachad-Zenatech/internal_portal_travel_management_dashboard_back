@@ -10,70 +10,93 @@ except ImportError:
     _HAS_COUNTRY_CURRENCIES = False
 from typing import List, Dict, Any
 
-# Common currency names, symbols, and approximate CAD exchange rates
-CURRENCY_METADATA: Dict[str, Dict[str, Any]] = {
-    "CAD": {"name": "Canadian Dollar", "symbol": "$", "rate": 1.0000},
-    "USD": {"name": "US Dollar", "symbol": "$", "rate": 1.3850},
-    "EUR": {"name": "Euro", "symbol": "€", "rate": 1.4920},
-    "GBP": {"name": "British Pound", "symbol": "£", "rate": 1.7650},
-    "JPY": {"name": "Japanese Yen", "symbol": "¥", "rate": 0.0092},
-    "CHF": {"name": "Swiss Franc", "symbol": "CHF", "rate": 1.5600},
-    "AUD": {"name": "Australian Dollar", "symbol": "A$", "rate": 0.8950},
-    "SGD": {"name": "Singapore Dollar", "symbol": "S$", "rate": 1.0350},
-    "HKD": {"name": "Hong Kong Dollar", "symbol": "HK$", "rate": 0.1780},
-    "CNY": {"name": "Chinese Yuan", "symbol": "¥", "rate": 0.1910},
-    "INR": {"name": "Indian Rupee", "symbol": "₹", "rate": 0.0163},
-    "AED": {"name": "UAE Dirham", "symbol": "AED", "rate": 0.3770},
-    "SAR": {"name": "Saudi Riyal", "symbol": "SAR", "rate": 0.3690},
-    "QAR": {"name": "Qatari Riyal", "symbol": "QR", "rate": 0.3800},
-    "KWD": {"name": "Kuwaiti Dinar", "symbol": "KD", "rate": 4.5100},
-    "BHD": {"name": "Bahraini Dinar", "symbol": "BD", "rate": 3.6700},
-    "OMR": {"name": "Omani Rial", "symbol": "OMR", "rate": 3.6000},
-    "MXN": {"name": "Mexican Peso", "symbol": "Mex$", "rate": 0.0710},
-    "BRL": {"name": "Brazilian Real", "symbol": "R$", "rate": 0.2450},
-    "KRW": {"name": "South Korean Won", "symbol": "₩", "rate": 0.00099},
-    "NZD": {"name": "New Zealand Dollar", "symbol": "NZ$", "rate": 0.8250},
-    "SEK": {"name": "Swedish Krona", "symbol": "kr", "rate": 0.1310},
-    "NOK": {"name": "Norwegian Krone", "symbol": "kr", "rate": 0.1280},
-    "DKK": {"name": "Danish Krone", "symbol": "kr", "rate": 0.2000},
-    "ZAR": {"name": "South African Rand", "symbol": "R", "rate": 0.0790},
-    "TRY": {"name": "Turkish Lira", "symbol": "₺", "rate": 0.0400},
-    "THB": {"name": "Thai Baht", "symbol": "฿", "rate": 0.0380},
-    "IDR": {"name": "Indonesian Rupiah", "symbol": "Rp", "rate": 0.000087},
-    "MYR": {"name": "Malaysian Ringgit", "symbol": "RM", "rate": 0.3120},
-    "PHP": {"name": "Philippine Peso", "symbol": "₱", "rate": 0.0240},
-    "PLN": {"name": "Polish Zloty", "symbol": "zł", "rate": 0.3470},
-    "CZK": {"name": "Czech Koruna", "symbol": "Kč", "rate": 0.0590},
-    "HUF": {"name": "Hungarian Forint", "symbol": "Ft", "rate": 0.0037},
-    "ILS": {"name": "Israeli Shekel", "symbol": "₪", "rate": 0.3690},
-    "CLP": {"name": "Chilean Peso", "symbol": "CLP$", "rate": 0.0014},
-    "COP": {"name": "Colombian Peso", "symbol": "COL$", "rate": 0.00032},
-    "PEN": {"name": "Peruvian Sol", "symbol": "S/.", "rate": 0.3700},
-    "EGP": {"name": "Egyptian Pound", "symbol": "E£", "rate": 0.0280},
-    "VND": {"name": "Vietnamese Dong", "symbol": "₫", "rate": 0.000054},
-    "TWD": {"name": "New Taiwan Dollar", "symbol": "NT$", "rate": 0.0430},
-    "ARS": {"name": "Argentine Peso", "symbol": "$", "rate": 0.0014},
-    "ISK": {"name": "Icelandic Króna", "symbol": "kr", "rate": 0.0100},
-    "RON": {"name": "Romanian Leu", "symbol": "lei", "rate": 0.3000},
-    "BGN": {"name": "Bulgarian Lev", "symbol": "лв", "rate": 0.7600},
-    "HRK": {"name": "Croatian Kuna", "symbol": "kn", "rate": 0.2000},
-    "RSD": {"name": "Serbian Dinar", "symbol": "din", "rate": 0.0130},
-    "UAH": {"name": "Ukrainian Hryvnia", "symbol": "₴", "rate": 0.0330},
-    "KZT": {"name": "Kazakhstani Tenge", "symbol": "₸", "rate": 0.0028},
-    "MAD": {"name": "Moroccan Dirham", "symbol": "DH", "rate": 0.1400},
-    "JOD": {"name": "Jordanian Dinar", "symbol": "JD", "rate": 1.9500},
-    "BND": {"name": "Brunei Dollar", "symbol": "B$", "rate": 1.0350},
-    "CRC": {"name": "Costa Rican Colón", "symbol": "₡", "rate": 0.0027},
-    "DOP": {"name": "Dominican Peso", "symbol": "RD$", "rate": 0.0230},
-    "GTQ": {"name": "Guatemalan Quetzal", "symbol": "Q", "rate": 0.1800},
-    "JMD": {"name": "Jamaican Dollar", "symbol": "J$", "rate": 0.0088},
-    "NGN": {"name": "Nigerian Naira", "symbol": "₦", "rate": 0.00084},
-    "KES": {"name": "Kenyan Shilling", "symbol": "KSh", "rate": 0.0110},
-    "GHS": {"name": "Ghanaian Cedi", "symbol": "GH₵", "rate": 0.0880},
-    "PKR": {"name": "Pakistani Rupee", "symbol": "Rs", "rate": 0.0050},
-    "BDT": {"name": "Bangladeshi Taka", "symbol": "৳", "rate": 0.0115},
-    "LKR": {"name": "Sri Lankan Rupee", "symbol": "Rs", "rate": 0.0047},
-}
+try:
+    from babel.numbers import get_currency_name, get_currency_symbol
+    _HAS_BABEL = True
+except ImportError:
+    get_currency_name = None
+    get_currency_symbol = None
+    _HAS_BABEL = False
+
+try:
+    from currency_converter import CurrencyConverter
+    _currency_converter = CurrencyConverter()
+except Exception:
+    _currency_converter = None
+
+
+def get_currency_metadata(code: str) -> Dict[str, Any]:
+    """
+    Dynamically resolves currency name, symbol, and CAD conversion rate using Babel and CurrencyConverter.
+    """
+    code_upper = code.upper()
+
+    # 1. Official currency name via Babel
+    name = f"{code_upper} Currency"
+    if _HAS_BABEL and get_currency_name is not None:
+        try:
+            name = get_currency_name(code_upper, locale="en") or name
+        except Exception:
+            pass
+
+    # 2. Localized currency symbol via Babel
+    symbol = code_upper
+    if _HAS_BABEL and get_currency_symbol is not None:
+        try:
+            symbol = get_currency_symbol(code_upper, locale="en") or symbol
+        except Exception:
+            pass
+
+    # 3. Reference exchange rate to CAD via CurrencyConverter (European Central Bank data)
+    rate = 1.0
+    if code_upper == "CAD":
+        rate = 1.0
+    elif _currency_converter is not None:
+        try:
+            if code_upper in _currency_converter.currencies:
+                rate = round(float(_currency_converter.convert(1, code_upper, "CAD")), 4)
+        except Exception:
+            pass
+
+    return {
+        "name": name,
+        "symbol": symbol,
+        "rate": rate,
+    }
+
+
+_DEFAULT_CURRENCIES = (
+    "CAD", "USD", "EUR", "GBP", "JPY", "AUD", "CHF", "SGD", 
+    "HKD", "CNY", "INR", "AED", "SAR", "MXN", "BRL", "KRW"
+)
+
+
+class _DynamicCurrencyMetadata(dict):
+    """
+    Dynamic dictionary proxy that resolves metadata on demand via Babel & CurrencyConverter,
+    preserving full dictionary interface compatibility.
+    """
+    def __getitem__(self, key: str) -> Dict[str, Any]:
+        return get_currency_metadata(str(key))
+
+    def get(self, key: str, default: Any = None) -> Any:
+        try:
+            return get_currency_metadata(str(key))
+        except Exception:
+            return default if default is not None else {}
+
+    def __contains__(self, key: object) -> bool:
+        return True
+
+    def keys(self):
+        return _DEFAULT_CURRENCIES
+
+    def __iter__(self):
+        return iter(_DEFAULT_CURRENCIES)
+
+
+CURRENCY_METADATA = _DynamicCurrencyMetadata()
+
 
 _cached_currency_list = None
 

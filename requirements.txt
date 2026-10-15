@@ -29,3 +29,5 @@ playwright>=1.40.0
 google-genai>=2.8.0
 motor>=3.7.0
 country-currencies>=0.2
+Babel>=2.14.0
+CurrencyConverter>=0.18.0
