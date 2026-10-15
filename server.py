@@ -120,11 +120,25 @@ async def lifespan(app: FastAPI):
             extra={"event": "graph_sync_disabled"},
         )
 
+    # 4. Initialize Event-Driven MQTT Service Presence & Bus
+    from services import mqtt_presence as mqtt_module
+    from services.mqtt_presence import MqttServicePresence
+    travel_presence_instance = MqttServicePresence(
+        service_name=os.getenv("SERVICE_NAME", "travel"),
+        instance_id=os.getenv("SERVICE_INSTANCE_ID", "travel-01"),
+    )
+    mqtt_module.travel_presence = travel_presence_instance
+    await travel_presence_instance.start()
+
     logger.info("Application startup complete", extra={"event": "application_started"})
     try:
         yield
     finally:
         logger.info("Application shutdown beginning", extra={"event": "application_stopping"})
+        try:
+            await travel_presence_instance.stop()
+        except Exception as mqtt_err:
+            logger.warning(f"Error stopping MQTT presence: {mqtt_err}")
         for task in background_tasks:
             task.cancel()
         await asyncio.gather(*background_tasks, return_exceptions=True)

@@ -31,3 +31,4 @@ motor>=3.7.0
 country-currencies>=0.2
 Babel>=2.14.0
 CurrencyConverter>=0.18.0
+paho-mqtt>=2.1.0
