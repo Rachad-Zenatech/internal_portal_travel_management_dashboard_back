@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException, Query, status, File, UploadFile, F
 from pydantic import BaseModel
 
 from postgresql_db.database import fetch_all, fetch_one, execute
-from services.receipt_extractor import extract_receipt_data
+from services.receipt_extractor import extract_receipt_data, ai_refine_receipt_data
 from models.travel_models import (
     TravelReceiptCreate,
     TravelReceiptOut,
@@ -2637,6 +2637,29 @@ async def upload_and_extract_receipt(
     except Exception as e:
         logger.exception("Error extracting receipt: %s", e)
         raise HTTPException(status_code=500, detail=f"Failed to process receipt: {str(e)}")
+
+
+class ReceiptAiRefineRequest(BaseModel):
+    raw_text: Optional[str] = None
+    current_data: Optional[dict] = None
+    notes_or_hint: Optional[str] = None
+
+
+@router.post("/receipts/ai-refine")
+async def ai_refine_receipt(payload: ReceiptAiRefineRequest):
+    """
+    Refines raw receipt OCR text and current fields using Gemini 2.5 Flash reasoning model.
+    """
+    try:
+        refined = await ai_refine_receipt_data(
+            raw_text=payload.raw_text,
+            current_data=payload.current_data,
+            notes_or_hint=payload.notes_or_hint,
+        )
+        return refined
+    except Exception as e:
+        logger.exception("Error in AI refine: %s", e)
+        raise HTTPException(status_code=500, detail=f"AI Refine failed: {str(e)}")
 
 
 @router.post("/receipts", status_code=status.HTTP_201_CREATED)

@@ -95,6 +95,24 @@ def _extract_with_tesseract(file_bytes: bytes, mime_type: str) -> Optional[str]:
     return None
 
 
+def _extract_text_from_pdf(file_bytes: bytes) -> tuple[str, Optional[bytes]]:
+    """Extracts embedded text from PDF bytes and renders the first page to PNG bytes."""
+    text = ""
+    rendered_image = None
+    try:
+        import pymupdf
+        doc = pymupdf.open(stream=file_bytes, filetype="pdf")
+        for page in doc:
+            page_text = page.get_text() or ""
+            text += page_text + "\n"
+        if len(doc) > 0:
+            pix = doc[0].get_pixmap(dpi=150)
+            rendered_image = pix.tobytes("png")
+    except Exception as e:
+        logger.warning(f"PyMuPDF PDF extraction notice: {e}")
+    return text.strip(), rendered_image
+
+
 async def extract_receipt_data(
     file_bytes: bytes,
     filename: str,
@@ -103,22 +121,40 @@ async def extract_receipt_data(
 ) -> Dict[str, Any]:
     """
     Extracts structured receipt information from uploaded bytes.
-    1. Tries local Tesseract OCR engine first for offline high-speed parsing.
-    2. Tries Gemini 2.5 Flash Vision if client available.
-    3. Runs intelligent multi-currency regex & domain-specific expense heuristics.
+    1. For PDFs: extracts embedded digital text with PyMuPDF and renders preview image.
+    2. Primary: Uses Gemini 2.5 Flash multimodal vision & reasoning for both PDFs and images.
+    3. Fallback: Local Tesseract OCR and domain-specific expense pattern matching.
     """
     data_uri, mime_type = _extract_base64_and_mime(file_bytes, filename, content_type)
     file_size = len(file_bytes)
+    is_pdf = mime_type == "application/pdf" or filename.lower().endswith(".pdf")
 
-    # 1. Attempt Tesseract OCR
-    tesseract_text = _extract_with_tesseract(file_bytes, mime_type)
+    pdf_text = ""
+    pdf_page_image = None
+    tesseract_text = None
 
-    # 2. Check for Gemini Client in mcp_tools if needed
+    if is_pdf:
+        mime_type = "application/pdf"
+        pdf_text, pdf_page_image = _extract_text_from_pdf(file_bytes)
+        if pdf_page_image and not pdf_text:
+            tesseract_text = _extract_with_tesseract(pdf_page_image, "image/png")
+    else:
+        tesseract_text = _extract_with_tesseract(file_bytes, mime_type)
+
+    combined_raw_text = (pdf_text or "") + ("\n" + tesseract_text if tesseract_text else "")
+
+    # 1. Primary AI Model: Gemini 2.5 Flash Vision / Reasoning
     gemini_result = None
     try:
         from mcp_tools import gemini_client
-        if gemini_client and mime_type.startswith("image/") and not tesseract_text:
-            gemini_result = await _extract_with_gemini(gemini_client, file_bytes, mime_type, filename)
+        if gemini_client:
+            gemini_result = await _extract_with_gemini(
+                gemini_client,
+                file_bytes=file_bytes,
+                mime_type=mime_type,
+                filename=filename,
+                extracted_text=combined_raw_text,
+            )
     except Exception as e:
         logger.warning(f"Gemini receipt extraction attempt failed: {e}. Falling back to local OCR engine.")
 
@@ -129,20 +165,43 @@ async def extract_receipt_data(
         gemini_result["file_data"] = data_uri
 
         # Ensure Zoho Expense attributes
-        curr = gemini_result.get("currency", "USD").upper()
-        amt = float(gemini_result.get("total_amount", 0.0))
-        rate = 1.3850 if curr == "USD" else (1.4920 if curr == "EUR" else (1.7650 if curr == "GBP" else 1.0000))
+        curr = str(gemini_result.get("currency", "CAD")).upper()
+        amt = float(gemini_result.get("total_amount", 0.0) or 0.0)
+        rate = 1.0000 if curr == "CAD" else (1.3850 if curr == "USD" else (1.4920 if curr == "EUR" else (1.7650 if curr == "GBP" else 1.3850)))
         gemini_result["exchange_rate"] = rate
         gemini_result["amount_cad"] = round(amt * rate, 2)
-        gemini_result["policy"] = "Executive Air Travel Policy" if gemini_result.get("expense_category") == "flight" else "Standard Corporate Travel Policy"
+
+        cat = str(gemini_result.get("expense_category", "other")).lower()
+        if "flight" in cat or "air" in cat:
+            gemini_result["expense_category"] = "flight"
+            gemini_result["policy"] = "Executive Air Travel Policy"
+        elif "lodging" in cat or "hotel" in cat:
+            gemini_result["expense_category"] = "lodging"
+            gemini_result["policy"] = "Standard Corporate Lodging Policy"
+        elif "ground" in cat or "transport" in cat or "taxi" in cat or "uber" in cat:
+            gemini_result["expense_category"] = "ground_transport"
+            gemini_result["policy"] = "Standard Ground Transportation Policy"
+        else:
+            gemini_result["policy"] = "Standard Corporate Travel Policy"
+
         gemini_result["is_reimbursable"] = "personal" in str(gemini_result.get("payment_method", "")).lower()
         gemini_result["is_billable"] = False
         gemini_result["project_code"] = "INTERNAL-CORP"
-        gemini_result["description"] = f"{gemini_result.get('merchant_name')} expense for business travel operations"
+        if not gemini_result.get("description"):
+            gemini_result["description"] = f"{gemini_result.get('merchant_name')} expense for travel operations"
+
+        if not gemini_result.get("raw_extracted_text"):
+            gemini_result["raw_extracted_text"] = combined_raw_text or f"Extracted via Gemini 2.5 Flash from {filename}"
         return gemini_result
 
-    # 3. Local AI & Heuristic Rule-Based OCR Parser (fed with Tesseract text if recognized)
-    local_result = _extract_with_local_heuristics(file_bytes, filename, mime_type, user_hint, tesseract_text)
+    # 2. Local AI & Heuristic Rule-Based OCR Parser (fed with PDF text or Tesseract OCR)
+    local_result = _extract_with_local_heuristics(
+        file_bytes=file_bytes,
+        filename=filename,
+        mime_type=mime_type,
+        user_hint=user_hint,
+        tesseract_text=combined_raw_text or tesseract_text,
+    )
     local_result["file_name"] = filename
     local_result["file_type"] = mime_type
     local_result["file_size_bytes"] = file_size
@@ -150,51 +209,138 @@ async def extract_receipt_data(
     return local_result
 
 
-async def _extract_with_gemini(client, file_bytes: bytes, mime_type: str, filename: str) -> Optional[Dict[str, Any]]:
-    """Calls Gemini 2.5 Flash Vision to extract receipt JSON schema."""
+async def _extract_with_gemini(
+    client,
+    file_bytes: bytes,
+    mime_type: str,
+    filename: str,
+    extracted_text: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Calls Gemini 2.5 Flash Vision to extract receipt JSON schema from images or PDFs."""
     from google.genai import types
 
-    prompt = """
-    You are an expert corporate travel & expense receipt auditor.
-    Analyze this receipt image and extract the following JSON strictly:
-    {
-        "merchant_name": "string (official business name)",
-        "transaction_date": "YYYY-MM-DD",
-        "total_amount": float,
-        "tax_amount": float,
-        "tip_amount": float,
-        "currency": "USD" or "CAD" etc,
-        "expense_category": "flight" | "lodging" | "ground_transport" | "meals_entertainment" | "drone_gear_cargo" | "fuel" | "equipment_supplies" | "other",
-        "payment_method": "Corporate Card" | "Personal Card" | "Cash",
-        "receipt_number": "string or null",
-        "line_items": [
-            {"description": "item name", "quantity": 1, "unit_price": 0.0, "amount": 0.0}
-        ],
-        "extraction_confidence": 98.0,
-        "raw_extracted_text": "all OCR text legible",
-        "extraction_metadata": {"flight_number": null, "room_number": null, "confirmation_code": null, "tax_id": null}
-    }
-    Return ONLY pure valid JSON without markdown fences.
-    """
+    prompt = f"""
+You are an expert corporate travel & expense receipt auditor.
+Filename: {filename}
+{f'Extracted character stream from document:\n{extracted_text[:3000]}\n' if extracted_text else ''}
+
+Carefully inspect this document (PDF or image). Extract and refine the receipt attributes into this EXACT JSON format:
+{{
+    "merchant_name": "string (official business name, e.g. Air Canada, Bellagio, Marriott, Uber)",
+    "transaction_date": "YYYY-MM-DD",
+    "total_amount": float (the final amount charged),
+    "tax_amount": float (0.0 if not specified),
+    "tip_amount": float (0.0 if not specified),
+    "currency": "CAD" | "USD" | "EUR" | "GBP" | "AUD" | "JPY",
+    "expense_category": "flight" | "lodging" | "ground_transport" | "meals_entertainment" | "drone_gear_cargo" | "fuel" | "equipment_supplies" | "other",
+    "payment_method": "Corporate Amex #4012" | "Company Visa" | "Personal Card" | "Cash / Per Diem",
+    "receipt_number": "string or null",
+    "line_items": [
+        {{"description": "item or charge description", "quantity": 1, "unit_price": 0.0, "amount": 0.0}}
+    ],
+    "extraction_confidence": 98.0,
+    "raw_extracted_text": "all readable receipt text and lines",
+    "description": "brief 1-sentence summary of the business expense"
+}}
+Return ONLY valid raw JSON without any markdown formatting or code blocks.
+"""
     try:
+        contents = []
+        if mime_type.startswith("image/") or mime_type == "application/pdf":
+            contents.append(types.Part.from_bytes(data=file_bytes, mime_type=mime_type))
+        contents.append(prompt)
+
         response = await client.aio.models.generate_content(
             model="gemini-2.5-flash",
-            contents=[
-                types.Part.from_bytes(data=file_bytes, mime_type=mime_type),
-                prompt,
-            ],
+            contents=contents,
             config=types.GenerateContentConfig(response_mime_type="application/json"),
         )
         if response and response.text:
             cleaned = response.text.strip()
             if cleaned.startswith("```json"):
                 cleaned = cleaned[7:]
+            if cleaned.startswith("```"):
+                cleaned = cleaned[3:]
             if cleaned.endswith("```"):
                 cleaned = cleaned[:-3]
-            return json.loads(cleaned.strip())
+            parsed = json.loads(cleaned.strip())
+            return parsed
     except Exception as exc:
         logger.warning(f"Gemini API vision call error: {exc}")
         return None
+
+
+async def ai_refine_receipt_data(
+    raw_text: Optional[str] = None,
+    current_data: Optional[Dict[str, Any]] = None,
+    notes_or_hint: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Refines and corrects receipt OCR data using Gemini 2.5 Flash reasoning."""
+    try:
+        from mcp_tools import gemini_client
+        if not gemini_client:
+            raise ValueError("Gemini AI client is not configured")
+
+        from google.genai import types
+
+        context_info = ""
+        if current_data:
+            context_info = f"Current extracted values:\n{json.dumps(current_data, indent=2)}\n"
+        if raw_text:
+            context_info += f"Raw OCR text:\n{raw_text[:4000]}\n"
+        if notes_or_hint:
+            context_info += f"User context / hint: {notes_or_hint}\n"
+
+        prompt = f"""
+You are an expert expense auditor AI model.
+Analyze the following receipt information and refine it into accurate, standardized fields:
+{context_info}
+
+Return this EXACT JSON format:
+{{
+    "merchant_name": "string (official merchant name)",
+    "transaction_date": "YYYY-MM-DD",
+    "total_amount": float,
+    "tax_amount": float,
+    "tip_amount": float,
+    "currency": "CAD" | "USD" | "EUR" | "GBP",
+    "expense_category": "flight" | "lodging" | "ground_transport" | "meals_entertainment" | "drone_gear_cargo" | "fuel" | "equipment_supplies" | "other",
+    "payment_method": "string",
+    "policy": "string (e.g. Executive Air Travel Policy, Standard Corporate Lodging Policy)",
+    "receipt_number": "string or null",
+    "line_items": [
+        {{"description": "string", "quantity": 1, "unit_price": 0.0, "amount": 0.0}}
+    ],
+    "description": "string",
+    "extraction_confidence": 99.0
+}}
+Return ONLY valid JSON.
+"""
+        response = await gemini_client.aio.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=[prompt],
+            config=types.GenerateContentConfig(response_mime_type="application/json"),
+        )
+        if response and response.text:
+            cleaned = response.text.strip()
+            if cleaned.startswith("```json"):
+                cleaned = cleaned[7:]
+            if cleaned.startswith("```"):
+                cleaned = cleaned[3:]
+            if cleaned.endswith("```"):
+                cleaned = cleaned[:-3]
+            refined = json.loads(cleaned.strip())
+
+            # Post-calculate CAD amount
+            curr = str(refined.get("currency", "CAD")).upper()
+            amt = float(refined.get("total_amount", 0.0) or 0.0)
+            rate = 1.0000 if curr == "CAD" else (1.3850 if curr == "USD" else (1.4920 if curr == "EUR" else 1.3850))
+            refined["exchange_rate"] = rate
+            refined["amount_cad"] = round(amt * rate, 2)
+            return refined
+    except Exception as e:
+        logger.exception("AI Refine error: %s", e)
+        raise e
 
 
 def _extract_with_local_heuristics(
