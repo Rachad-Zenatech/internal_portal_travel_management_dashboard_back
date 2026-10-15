@@ -130,11 +130,19 @@ async def lifespan(app: FastAPI):
     mqtt_module.travel_presence = travel_presence_instance
     await travel_presence_instance.start()
 
+    # 5. Initialize RabbitMQ Manager (Cross-Service Asynchronous Messaging)
+    from services.rabbitmq_service import rabbitmq_manager
+    await rabbitmq_manager.connect()
+
     logger.info("Application startup complete", extra={"event": "application_started"})
     try:
         yield
     finally:
         logger.info("Application shutdown beginning", extra={"event": "application_stopping"})
+        try:
+            await rabbitmq_manager.close()
+        except Exception as rmq_err:
+            logger.warning(f"Error closing RabbitMQ manager: {rmq_err}")
         try:
             await travel_presence_instance.stop()
         except Exception as mqtt_err:

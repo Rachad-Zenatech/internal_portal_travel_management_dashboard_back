@@ -74,6 +74,29 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
     except Exception:
         pass
 
+    # Publish persistent notification event to RabbitMQ events exchange
+    try:
+        from services.rabbitmq_service import rabbitmq_manager
+        asyncio.create_task(
+            rabbitmq_manager.publish_travel_event(
+                "notification.created",
+                {
+                    "eventType": "travel.notification-created",
+                    "notificationId": res.id,
+                    "userId": str(res.user_id),
+                    "type": res.type,
+                    "title": res.title,
+                    "message": res.message,
+                    "linkUrl": res.link_url,
+                    "entityType": res.entity_type,
+                    "entityId": res.entity_id,
+                    "createdAt": res.created_at.isoformat() if hasattr(res.created_at, "isoformat") else str(res.created_at),
+                },
+            )
+        )
+    except Exception:
+        pass
+
     return res
 
 
@@ -107,6 +130,21 @@ def broadcast_workflow_sync(entity_type: str = "PurchaseRequest", entity_id: str
                 "entityType": entity_type,
                 "entityId": str(entity_id),
             },
+        )
+    except Exception:
+        pass
+
+    try:
+        from services.rabbitmq_service import rabbitmq_manager
+        asyncio.create_task(
+            rabbitmq_manager.publish_travel_event(
+                "workflow.sync",
+                {
+                    "eventType": "travel.workflow-sync",
+                    "entityType": entity_type,
+                    "entityId": str(entity_id),
+                },
+            )
         )
     except Exception:
         pass
