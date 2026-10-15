@@ -97,6 +97,23 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
     except Exception:
         pass
 
+    # Publish cross-application event to CEO Dashboard (mirroring Admin)
+    try:
+        from services.ceo_event_publisher import publish_ceo_event
+        publish_ceo_event(
+            event_type="travel.notification.created",
+            source="travel",
+            entity_id=str(res.id),
+            data={
+                "userId": str(res.user_id),
+                "type": res.type,
+                "title": res.title,
+                "message": res.message,
+            },
+        )
+    except Exception:
+        pass
+
     return res
 
 
@@ -145,6 +162,20 @@ def broadcast_workflow_sync(entity_type: str = "PurchaseRequest", entity_id: str
                     "entityId": str(entity_id),
                 },
             )
+        )
+    except Exception:
+        pass
+
+    try:
+        from services.ceo_event_publisher import publish_ceo_event
+        publish_ceo_event(
+            event_type="travel.workflow.sync",
+            source="travel",
+            entity_id=str(entity_id),
+            data={
+                "entityType": entity_type,
+                "entityId": str(entity_id),
+            },
         )
     except Exception:
         pass
