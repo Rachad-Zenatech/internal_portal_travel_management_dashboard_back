@@ -2,7 +2,12 @@
 Currency reference service powered by the country-currencies python library.
 Maps ISO country codes to currencies, providing currency metadata and CAD conversion defaults.
 """
-import country_currencies
+try:
+    import country_currencies
+    _HAS_COUNTRY_CURRENCIES = True
+except ImportError:
+    country_currencies = None
+    _HAS_COUNTRY_CURRENCIES = False
 from typing import List, Dict, Any
 
 # Common currency names, symbols, and approximate CAD exchange rates
@@ -81,11 +86,16 @@ def get_country_currencies_catalog() -> List[Dict[str, Any]]:
     if _cached_currency_list is not None:
         return _cached_currency_list
 
-    # Invert mapping from country-currencies
+    # Invert mapping from country-currencies if available
     curr_to_countries: Dict[str, List[str]] = {}
-    for country_code, currencies in country_currencies.CURRENCIES_BY_COUNTRY_CODE.items():
-        for curr in currencies:
-            curr_to_countries.setdefault(curr, []).append(country_code)
+    if _HAS_COUNTRY_CURRENCIES and country_currencies is not None:
+        for country_code, currencies in country_currencies.CURRENCIES_BY_COUNTRY_CODE.items():
+            for curr in currencies:
+                curr_to_countries.setdefault(curr, []).append(country_code)
+    else:
+        # Fallback to known currencies
+        for curr in CURRENCY_METADATA.keys():
+            curr_to_countries[curr] = [curr[:2]]
 
     primary_priority = ["CAD", "USD", "EUR", "GBP", "JPY", "AUD", "CHF", "SGD", "HKD", "CNY", "INR", "AED", "SAR", "MXN", "BRL", "KRW"]
 

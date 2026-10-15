@@ -1225,7 +1225,7 @@ async def sync_scraped_booking(payload: ScraperSyncRequest):
     scraped_data = {
         "carrier": payload.carrier,
         "booking_reference": ref,
-        "passenger": payload.passenger_name or "CEO (Michael Vance)",
+        "passenger": payload.passenger_name or "Traveler",
         "flight": "AC 791 / AC 792 (Boeing 787-9 Dreamliner)" if is_air_canada else "DL 1204 / DL 1205",
         "seat": "1B (Air Canada Signature Class Pod)" if is_air_canada else "2A (First Class)",
         "route": "YYZ (Toronto Pearson) -> LAX (Los Angeles)",
@@ -1307,10 +1307,10 @@ async def sync_scraped_booking(payload: ScraperSyncRequest):
             ) RETURNING *
             """,
             new_b_id,
-            payload.passenger_name or "CEO (Michael Vance)",
-            "ceo@zenatech.com",
-            payload.initiated_by,
-            "Executive Assistant",
+            payload.passenger_name or "Traveler",
+            "traveler@zenatech.com",
+            payload.initiated_by or "Travel Coordinator",
+            "Coordinator",
             ref,
             payload.carrier,
             scraped_data["flight"],
@@ -1418,12 +1418,14 @@ async def ai_travel_planner_chat(payload: AiPlannerChatRequest):
     )
 
     # 2. Executive profile & loyalty lookup
-    exec_row = await fetch_one(
-        "SELECT * FROM executive_profiles WHERE name ILIKE $1 OR email ILIKE $1",
-        f"%{payload.executive_target.split(' ')[0]}%",
-    )
+    exec_row = None
+    if payload.executive_target:
+        exec_row = await fetch_one(
+            "SELECT * FROM executive_profiles WHERE name ILIKE $1 OR email ILIKE $1",
+            f"%{payload.executive_target.split(' ')[0]}%",
+        )
     if not exec_row:
-        exec_row = await fetch_one("SELECT * FROM executive_profiles WHERE email = 'ceo@zenatech.com'")
+        exec_row = await fetch_one("SELECT * FROM executive_profiles ORDER BY name ASC LIMIT 1")
 
     loyalty_list = []
     if exec_row:
@@ -1431,9 +1433,10 @@ async def ai_travel_planner_chat(payload: AiPlannerChatRequest):
         loyalty_list = [dict(l) for l in l_rows]
 
     # 3. Check for conflict in travel bookings
+    target_name = exec_row["name"] if exec_row else (payload.executive_target or "")
     conflicts = await fetch_all(
         "SELECT * FROM travel_bookings WHERE traveler_name ILIKE $1 AND status = 'confirmed'",
-        f"%{exec_row['name'].split(' ')[0]}%" if exec_row else "%CEO%",
+        f"%{target_name.split(' ')[0]}%" if target_name else "%",
     )
     has_conflict = len(conflicts) > 2
     conflict_note = (

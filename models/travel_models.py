@@ -328,16 +328,16 @@ class TravelBookingOut(TravelBookingBase):
 class ScraperSyncRequest(BaseModel):
     carrier: str = "Air Canada"
     booking_reference: str
-    initiated_by: str = "Vanessa"
+    initiated_by: Optional[str] = None
     raw_text_or_html: Optional[str] = None
-    passenger_name: Optional[str] = "CEO (Michael Vance)"
+    passenger_name: Optional[str] = None
     target_url: Optional[str] = None
 
 
 class AiPlannerChatRequest(BaseModel):
     conversation_id: Optional[UUID] = None
-    assistant_name: str = "Vanessa"
-    executive_target: str = "CEO (Michael Vance)"
+    assistant_name: Optional[str] = None
+    executive_target: Optional[str] = None
     message_text: str
     destination: Optional[str] = None
     start_date: Optional[str] = None
@@ -347,9 +347,9 @@ class AiPlannerChatRequest(BaseModel):
 
 class AiAutoBookRequest(BaseModel):
     conversation_id: Optional[UUID] = None
-    traveler_name: str = "CEO (Michael Vance)"
-    traveler_email: str = "ceo@zenatech.com"
-    booked_by_name: str = "Vanessa"
+    traveler_name: str
+    traveler_email: str
+    booked_by_name: Optional[str] = None
     itinerary_payload: dict
 
 
