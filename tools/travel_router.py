@@ -1,6 +1,6 @@
 import json
 import logging
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date
 from typing import List, Optional
 from uuid import UUID, uuid4
 
@@ -2676,6 +2676,22 @@ async def create_receipt(payload: TravelReceiptCreate):
     policy_str = payload.policy or "Standard Corporate Travel Policy"
     description_str = payload.description or payload.notes or f"{payload.merchant_name} expense"
 
+    # Robust parsing of transaction_date into datetime.date object for asyncpg date codec
+    t_date = None
+    if payload.transaction_date:
+        if isinstance(payload.transaction_date, date):
+            t_date = payload.transaction_date
+        elif isinstance(payload.transaction_date, datetime):
+            t_date = payload.transaction_date.date()
+        elif isinstance(payload.transaction_date, str):
+            try:
+                cleaned_str = str(payload.transaction_date).split("T")[0].strip()
+                t_date = datetime.strptime(cleaned_str, "%Y-%m-%d").date()
+            except Exception:
+                t_date = datetime.now(timezone.utc).date()
+    if not t_date:
+        t_date = datetime.now(timezone.utc).date()
+
     row = await fetch_one(
         """
         INSERT INTO travel_receipts (
@@ -2689,7 +2705,7 @@ async def create_receipt(payload: TravelReceiptCreate):
             is_reimbursable, is_billable, project_code, attendees
         ) VALUES (
             $1, $2, $3, $4, $5,
-            $6, $7::date, $8, $9,
+            $6, $7, $8, $9,
             $10, $11, $12, $13,
             $14::jsonb, $15, $16,
             $17::jsonb, $18, $19, $20,
@@ -2704,7 +2720,7 @@ async def create_receipt(payload: TravelReceiptCreate):
         payload.user_name,
         payload.receipt_number,
         payload.merchant_name,
-        payload.transaction_date,
+        t_date,
         payload.total_amount,
         payload.tax_amount,
         payload.tip_amount,

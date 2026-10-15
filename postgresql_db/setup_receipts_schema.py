@@ -202,62 +202,10 @@ SAMPLE_RECEIPTS = [
 ]
 
 async def setup_receipts_schema():
-    """Run table creation and seed data for travel receipts."""
+    """Run table creation for travel receipts."""
     async with get_conn() as conn:
         logger.info("Setting up travel receipts table...")
         await conn.execute(CREATE_TRAVEL_RECEIPTS_TABLE)
-
-        # Check if table already has rows
-        cnt = await conn.fetchval("SELECT count(*) FROM travel_receipts;")
-        if cnt == 0:
-            logger.info("Seeding initial sample travel receipts with AI extractions...")
-            # Retrieve active event id if exists
-            active_event_id = await conn.fetchval("SELECT id FROM travel_events LIMIT 1;")
-
-            from datetime import date
-            import json
-            for r in SAMPLE_RECEIPTS:
-                await conn.execute(
-                    """
-                    INSERT INTO travel_receipts (
-                        id, event_id, user_email, user_name, receipt_number,
-                        merchant_name, transaction_date, total_amount, tax_amount,
-                        tip_amount, currency, expense_category, payment_method,
-                        line_items, raw_extracted_text, extraction_confidence,
-                        extraction_metadata, file_name, file_type, status, notes
-                    ) VALUES (
-                        $1::uuid, $2, $3, $4, $5,
-                        $6, $7, $8, $9,
-                        $10, $11, $12, $13,
-                        $14::jsonb, $15, $16,
-                        $17::jsonb, $18, $19, $20, $21
-                    ) ON CONFLICT (id) DO NOTHING;
-                    """,
-                    r["id"],
-                    active_event_id,
-                    r["user_email"],
-                    r["user_name"],
-                    r["receipt_number"],
-                    r["merchant_name"],
-                    date.fromisoformat(r["transaction_date"]),
-                    r["total_amount"],
-                    r["tax_amount"],
-                    r["tip_amount"],
-                    r["currency"],
-                    r["expense_category"],
-                    r["payment_method"],
-                    json.dumps(r["line_items"]),
-                    r["raw_extracted_text"],
-                    r["extraction_confidence"],
-                    json.dumps(r["extraction_metadata"]),
-                    r["file_name"],
-                    r["file_type"],
-                    r["status"],
-                    r["notes"]
-                )
-            logger.info("Seeded 5 initial travel receipts successfully.")
-        else:
-            logger.info(f"travel_receipts table already contains {cnt} receipts.")
 
 if __name__ == "__main__":
     import asyncio
