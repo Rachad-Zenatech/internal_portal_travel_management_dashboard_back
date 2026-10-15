@@ -711,15 +711,69 @@ async def delete_budget(budget_id: UUID):
 # ---------------------------------------------------------------------------
 @router.get("/stipends")
 async def list_stipends():
+    # Sync any event attendees with stipend_amount > 0 into traveler_stipends if not yet tracked
+    try:
+        attendees_with_stipends = await fetch_all(
+            """
+            SELECT ea.id, ea.event_id, ea.user_id, ea.attendee_name, ea.attendee_email, ea.stipend_amount,
+                   e.title as event_title, e.start_date, e.end_date
+            FROM event_attendees ea
+            JOIN travel_events e ON ea.event_id = e.id
+            WHERE ea.stipend_amount > 0
+            """
+        )
+        for att in attendees_with_stipends:
+            existing = await fetch_one(
+                "SELECT id FROM traveler_stipends WHERE event_id = $1 AND LOWER(recipient_email) = LOWER($2)",
+                att["event_id"],
+                att["attendee_email"],
+            )
+            if not existing:
+                days = 1
+                if att.get("start_date") and att.get("end_date"):
+                    try:
+                        delta = (att["end_date"] - att["start_date"]).days + 1
+                        days = max(1, delta)
+                    except Exception:
+                        days = 1
+                daily = float(att["stipend_amount"]) / days
+                await execute(
+                    """
+                    INSERT INTO traveler_stipends (
+                        id, event_id, user_id, recipient_name, recipient_email, daily_rate,
+                        total_days, total_amount, currency, destination_tier, payment_method,
+                        status, notes
+                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                    """,
+                    uuid4(),
+                    att["event_id"],
+                    att.get("user_id"),
+                    att["attendee_name"],
+                    att["attendee_email"],
+                    round(daily, 2),
+                    days,
+                    float(att["stipend_amount"]),
+                    "USD",
+                    "Tier 1 - High Cost Metro",
+                    "direct_deposit",
+                    "approved",
+                    f"Expedition per-diem allowance for {att['event_title']}",
+                )
+    except Exception as e:
+        logger.warning(f"Error syncing attendee stipends: {e}")
+
     query = """
-        SELECT s.*, e.title as event_title
+        SELECT s.*, e.title as event_title, e.location as event_location,
+               e.start_date as event_start_date, e.end_date as event_end_date,
+               e.status as event_status
         FROM traveler_stipends s
         LEFT JOIN travel_events e ON s.event_id = e.id
         ORDER BY s.created_at DESC
     """
     rows = await fetch_all(query)
     for ev_row in rows:
-        await ensure_testing_attendees_for_event(ev_row["id"])
+        if ev_row.get("event_id"):
+            await ensure_testing_attendees_for_event(ev_row["event_id"])
     rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
@@ -751,7 +805,30 @@ async def create_stipend(payload: TravelerStipendCreate):
         payload.status,
         payload.notes,
     )
-    return dict(row)
+    res = dict(row)
+    if payload.event_id:
+        try:
+            await execute(
+                """
+                UPDATE event_attendees
+                SET stipend_amount = $1, updated_at = NOW()
+                WHERE event_id = $2 AND LOWER(attendee_email) = LOWER($3)
+                """,
+                total,
+                payload.event_id,
+                payload.recipient_email,
+            )
+            await ensure_testing_attendees_for_event(payload.event_id)
+            ev = await fetch_one("SELECT title, location, start_date, end_date, status FROM travel_events WHERE id = $1", payload.event_id)
+            if ev:
+                res["event_title"] = ev["title"]
+                res["event_location"] = ev["location"]
+                res["event_start_date"] = ev["start_date"]
+                res["event_end_date"] = ev["end_date"]
+                res["event_status"] = ev["status"]
+        except Exception as e:
+            logger.warning(f"Error updating attendee stipend in event: {e}")
+    return res
 
 
 @router.put("/stipends/{stipend_id}/disburse")
@@ -900,7 +977,8 @@ async def list_luggage():
     """
     rows = await fetch_all(query)
     for ev_row in rows:
-        await ensure_testing_attendees_for_event(ev_row["id"])
+        if ev_row.get("event_id"):
+            await ensure_testing_attendees_for_event(ev_row["event_id"])
     rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
@@ -938,7 +1016,13 @@ async def create_luggage_manifest(payload: SpecialLuggageManifestCreate):
         payload.status,
         payload.handling_instructions,
     )
-    return dict(row)
+    res = dict(row)
+    if payload.event_id:
+        ev = await fetch_one("SELECT title FROM travel_events WHERE id = $1", payload.event_id)
+        if ev:
+            res["event_title"] = ev["title"]
+        await ensure_testing_attendees_for_event(payload.event_id)
+    return res
 
 
 @router.delete("/special-luggage/{manifest_id}", status_code=status.HTTP_204_NO_CONTENT)
