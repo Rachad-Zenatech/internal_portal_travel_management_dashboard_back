@@ -121,14 +121,22 @@ async def lifespan(app: FastAPI):
         )
 
     # 4. Initialize Event-Driven MQTT Service Presence & Bus
-    from services import mqtt_presence as mqtt_module
-    from services.mqtt_presence import MqttServicePresence
-    travel_presence_instance = MqttServicePresence(
-        service_name=os.getenv("SERVICE_NAME", "travel"),
-        instance_id=os.getenv("SERVICE_INSTANCE_ID", "travel-01"),
-    )
-    mqtt_module.travel_presence = travel_presence_instance
-    await travel_presence_instance.start()
+    mqtt_enabled = os.getenv("MQTT_ENABLED", "false").lower() in ("true", "1", "yes")
+    travel_presence_instance = None
+    if mqtt_enabled:
+        from services import mqtt_presence as mqtt_module
+        from services.mqtt_presence import MqttServicePresence
+        travel_presence_instance = MqttServicePresence(
+            service_name=os.getenv("SERVICE_NAME", "travel"),
+            instance_id=os.getenv("SERVICE_INSTANCE_ID", "travel-01"),
+        )
+        mqtt_module.travel_presence = travel_presence_instance
+        await travel_presence_instance.start()
+    else:
+        logger.info(
+            "MQTT service presence disabled (set MQTT_ENABLED=true in .env to enable)",
+            extra={"event": "mqtt_disabled"},
+        )
 
     # 5. Initialize RabbitMQ Manager (Cross-Service Asynchronous Messaging)
     from services.rabbitmq_service import rabbitmq_manager
@@ -143,10 +151,11 @@ async def lifespan(app: FastAPI):
             await rabbitmq_manager.close()
         except Exception as rmq_err:
             logger.warning(f"Error closing RabbitMQ manager: {rmq_err}")
-        try:
-            await travel_presence_instance.stop()
-        except Exception as mqtt_err:
-            logger.warning(f"Error stopping MQTT presence: {mqtt_err}")
+        if travel_presence_instance:
+            try:
+                await travel_presence_instance.stop()
+            except Exception as mqtt_err:
+                logger.warning(f"Error stopping MQTT presence: {mqtt_err}")
         for task in background_tasks:
             task.cancel()
         await asyncio.gather(*background_tasks, return_exceptions=True)

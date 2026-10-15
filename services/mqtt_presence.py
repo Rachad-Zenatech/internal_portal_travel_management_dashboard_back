@@ -176,9 +176,14 @@ class MqttServicePresence:
         while self._running:
             if not self._connected:
                 try:
-                    logger.info(
-                        f"[MQTT Presence] Attempting to connect to {self.host}:{self.port} (attempt {attempt + 1})"
-                    )
+                    if attempt == 0:
+                        logger.info(
+                            f"[MQTT Presence] Connecting to broker at {self.host}:{self.port}..."
+                        )
+                    else:
+                        logger.debug(
+                            f"[MQTT Presence] Reconnect attempt {attempt + 1} to {self.host}:{self.port}..."
+                        )
                     await asyncio.to_thread(
                         self._client.connect,
                         self.host,
@@ -193,9 +198,14 @@ class MqttServicePresence:
                     if self._connected:
                         attempt = 0
                 except Exception as exc:
-                    logger.debug(f"[MQTT Presence] Connection attempt failed: {exc}")
+                    if attempt == 0:
+                        logger.warning(
+                            f"[MQTT Presence] Broker at {self.host}:{self.port} unreachable ({exc}). Retrying in background."
+                        )
+                    else:
+                        logger.debug(f"[MQTT Presence] Connection attempt failed: {exc}")
                     attempt += 1
-                    base_delay = min(30.0, 1.0 * (2 ** min(attempt, 5)))
+                    base_delay = min(60.0, 2.0 * (2 ** min(attempt, 5)))
                     jitter = random.uniform(0.8, 1.2)
                     delay = base_delay * jitter
                     await asyncio.sleep(delay)

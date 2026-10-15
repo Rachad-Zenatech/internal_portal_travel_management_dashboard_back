@@ -59,58 +59,73 @@ def _ai_model_candidates(model: str = None) -> list:
 
 
 async def generate_with_fallback(contents, config):
-    """Call Gemini with retries and progressive model fallback."""
-    if not gemini_client:
-        raise RuntimeError("GEMINI_API_KEY is not configured.")
-
+    """Call Gemini with retries and progressive model fallback, then llama4:latest if no quota."""
     models = _ai_model_candidates()
     last_error = None
 
-    for model in models:
-        for attempt in range(2):
+    if gemini_client:
+        for model in models:
+            for attempt in range(2):
+                try:
+                    return await gemini_client.aio.models.generate_content(
+                        model=model,
+                        contents=contents,
+                        config=config,
+                    )
+                except errors.ServerError as e:
+                    last_error = e
+                    await asyncio.sleep(0.5)
+                except errors.APIError as e:
+                    last_error = e
+                    break
+                except Exception as e:
+                    last_error = e
+                    break
+
+    logger.warning("Gemini models exhausted or no quota. Switching to llama4:latest fallback in MCP tools.")
+    try:
+        from services.gemini_service import generate_with_llama4
+        sys_inst = getattr(config, "system_instruction", None) if config else None
+        return await generate_with_llama4(contents=contents, system_instruction=sys_inst)
+    except Exception as ollama_err:
+        logger.error(f"Ollama llama4 fallback failed: {ollama_err}")
+        raise last_error or ollama_err
+
+
+async def generate_stream_with_fallback(contents, config):
+    """Stream Gemini response with fallback handling, switching to llama4:latest if no quota."""
+    models = _ai_model_candidates()
+    last_error = None
+
+    if gemini_client:
+        for model in models:
             try:
-                return await gemini_client.aio.models.generate_content(
+                stream = await gemini_client.aio.models.generate_content_stream(
                     model=model,
                     contents=contents,
                     config=config,
                 )
-            except errors.ServerError as e:
-                last_error = e
-                await asyncio.sleep(0.5)
-            except errors.APIError as e:
-                last_error = e
-                break
+                async for chunk in stream:
+                    yield chunk
+                return
             except Exception as e:
                 last_error = e
-                break
+                logger.warning(f"Streaming failed on model {model}: {e}")
+                continue
 
-    raise last_error or RuntimeError("All Gemini model attempts failed.")
-
-
-async def generate_stream_with_fallback(contents, config):
-    """Stream Gemini response with fallback handling."""
-    if not gemini_client:
-        raise RuntimeError("GEMINI_API_KEY is not configured.")
-
-    models = _ai_model_candidates()
-    last_error = None
-
-    for model in models:
-        try:
-            stream = await gemini_client.aio.models.generate_content_stream(
-                model=model,
-                contents=contents,
-                config=config,
+    logger.warning("Gemini streaming failed or no quota. Switching to llama4:latest stream fallback.")
+    try:
+        from services.gemini_service import stream_with_llama4
+        sys_inst = getattr(config, "system_instruction", None) if config else None
+        async for chunk in stream_with_llama4(contents=contents, system_instruction=sys_inst):
+            # Create dummy chunk candidate compatible with consumer
+            candidate_mock = types.GenerateContentResponse(
+                candidates=[types.Candidate(content=types.Content(parts=[types.Part.from_text(text=chunk)]))]
             )
-            async for chunk in stream:
-                yield chunk
-            return
-        except Exception as e:
-            last_error = e
-            logger.warning(f"Streaming failed on model {model}: {e}")
-            continue
-
-    raise last_error or RuntimeError("Streaming failed on all configured models.")
+            yield candidate_mock
+    except Exception as ollama_err:
+        logger.error(f"Ollama llama4 stream fallback failed: {ollama_err}")
+        raise last_error or ollama_err
 
 
 def register_all(mcp):

@@ -1,20 +1,15 @@
 import os
+import json
 import asyncio
 import logging
-from typing import Any, Optional, List
+from typing import Any, Optional, List, Dict, AsyncGenerator
+import httpx
 from google import genai
 from google.genai import errors
 
 logger = logging.getLogger(__name__)
 
-def _normalize_ai_model_name(name: str) -> str:
-    """
-    Normalizes a model name from the environment variable list
-    into the format expected by the Google GenAI SDK.
-    E.g. "Gemini 2.5 Flash" -> "gemini-2.5-flash"
-    """
-    return name.strip().lower().replace(" ", "-")
-DEPRECATED_MODELS = {
+DEPRECATED_OR_NON_TEXT_MODELS = {
     "gemini-2.0-flash",
     "gemini-2.0-pro",
     "gemini-2.0-flash-lite",
@@ -25,30 +20,78 @@ DEPRECATED_MODELS = {
     "gemini-1.5-pro",
     "gemini-1.0-pro",
     "gemini-2.5-pro",
+    "gemini-embedding-1",
+    "gemini-embedding-2",
+    "imagen-4-generate",
+    "imagen-4-fast-generate",
+    "imagen-4-ultra-generate",
+    "lyria-3-clip",
+    "lyria-3-pro",
+    "veo-3-generate",
+    "veo-3-fast-generate",
+    "veo-3-lite-generate",
+    "gemini-2.5-flash-tts",
+    "gemini-2.5-pro-tts",
+    "gemini-3.1-flash-tts",
+    "nano-banana",
+    "nano-banana-pro",
+    "nano-banana-2",
+    "nano-banana-2-lite",
 }
+
+
+def _normalize_ai_model_name(name: str) -> str:
+    """
+    Normalizes a model name from the environment variable list
+    into the format expected by the Google GenAI SDK.
+    E.g. "Gemini 2.5 Flash" -> "gemini-2.5-flash"
+    """
+    clean = name.strip()
+    if "(" in clean:
+        clean = clean.split("(")[0].strip()
+    return clean.lower().replace(" ", "-")
+
 
 def get_gemini_fallback_models() -> List[str]:
     """
     Retrieves and normalizes the list of available Gemini models
-    from the environment configuration, filtering out deprecated/retired models.
-    Guarantees active, proven general-purpose models are prioritized at the front of the rotation chain.
+    from GEMINI_AVAILABLE_MODELS, prioritizing active text & multimodal models.
     """
-    models_str = os.getenv("GEMINI_AVAILABLE_MODELS", "gemini-2.5-flash,gemini-3.1-flash-lite,gemini-2.5-flash-lite,gemini-3.1-pro-preview,gemini-3-flash-preview")
+    models_str = os.getenv(
+        "GEMINI_AVAILABLE_MODELS",
+        "Gemini 2.5 Flash,Gemini 3.5 Flash,Gemini 2.5 Flash Lite,Gemini 3.1 Flash Lite,Gemini 3 Flash,Gemini 3.1 Pro"
+    )
     raw_models = [_normalize_ai_model_name(m) for m in models_str.split(",") if m.strip()]
 
-    # Filter out deprecated models that are no longer available in the Google GenAI API
-    models = [m for m in raw_models if m not in DEPRECATED_MODELS]
-    priority_order = ["gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3-flash-preview"]
-    ordered = [m for m in priority_order if m in models or m not in DEPRECATED_MODELS]
-    for m in models:
+    valid_candidates = []
+    for m in raw_models:
+        if m in DEPRECATED_OR_NON_TEXT_MODELS:
+            continue
+        if any(bad in m for bad in ("imagen", "veo", "lyria", "tts", "embedding", "audio", "banana")):
+            continue
+        if m not in valid_candidates:
+            valid_candidates.append(m)
+
+    priority_order = [
+        "gemini-2.5-flash",
+        "gemini-3.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-3.1-flash-lite",
+        "gemini-3-flash",
+        "gemini-3.1-pro",
+    ]
+    ordered = [m for m in priority_order if m in valid_candidates]
+    for m in valid_candidates:
         if m not in ordered:
             ordered.append(m)
-    return ordered or ["gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite"]
+
+    return ordered or ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite"]
+
 
 def is_rotatable_model_error(e: Exception) -> bool:
     """
     Determines if a given exception represents a rate limit, quota exhaustion,
-    temporary service spike, or deprecated/unavailable model (404 / 503 / 429).
+    temporary service spike, or deprecated/unavailable model (400 / 404 / 429 / 503).
     """
     if isinstance(e, errors.APIError):
         code = getattr(e, "code", getattr(e, "status", None))
@@ -75,48 +118,179 @@ def is_rotatable_model_error(e: Exception) -> bool:
 
     return False
 
-# Backward compatibility alias
-is_quota_error = is_rotatable_model_error
+
+class OllamaGenerationResponse:
+    """Shim matching Gemini's response object structure for callers expecting .text."""
+    def __init__(self, text: str):
+        self.text = text
+
+    def __str__(self) -> str:
+        return self.text
+
+
+def _extract_prompt_text(contents: Any) -> str:
+    """Extracts raw text representation from diverse Gemini SDK contents shapes."""
+    if isinstance(contents, str):
+        return contents
+    if isinstance(contents, list):
+        parts = []
+        for c in contents:
+            if isinstance(c, str):
+                parts.append(c)
+            elif hasattr(c, "text") and c.text:
+                parts.append(c.text)
+            elif hasattr(c, "parts"):
+                for p in getattr(c, "parts", []):
+                    if hasattr(p, "text") and p.text:
+                        parts.append(p.text)
+            elif hasattr(c, "data") and getattr(c, "mime_type", "").startswith("text/"):
+                try:
+                    parts.append(c.data.decode("utf-8", errors="ignore"))
+                except Exception:
+                    pass
+        return "\n".join(parts)
+    if hasattr(contents, "text") and contents.text:
+        return contents.text
+    return str(contents)
+
+
+async def generate_with_llama4(
+    contents: Any,
+    system_instruction: Optional[str] = None,
+    response_mime_type: Optional[str] = None,
+) -> OllamaGenerationResponse:
+    """
+    Fallback generation using Ollama with 'llama4:latest' when Gemini models have no quota.
+    """
+    base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+    url = f"{base_url}/api/chat"
+
+    text_content = _extract_prompt_text(contents)
+    messages = []
+    if system_instruction:
+        messages.append({"role": "system", "content": str(system_instruction)})
+    messages.append({"role": "user", "content": text_content})
+
+    payload: Dict[str, Any] = {
+        "model": "llama4:latest",
+        "messages": messages,
+        "stream": False,
+        "options": {"temperature": 0.2, "num_predict": 2048},
+    }
+    if response_mime_type == "application/json":
+        payload["format"] = "json"
+
+    logger.info("Generating with Ollama fallback model: llama4:latest")
+    async with httpx.AsyncClient(timeout=180.0) as http_client:
+        res = await http_client.post(url, json=payload)
+        res.raise_for_status()
+        data = res.json()
+        reply_content = data.get("message", {}).get("content", "")
+        return OllamaGenerationResponse(text=reply_content)
+
+
+async def stream_with_llama4(
+    contents: Any,
+    system_instruction: Optional[str] = None,
+) -> AsyncGenerator[str, None]:
+    """
+    Fallback streaming using Ollama with 'llama4:latest' when Gemini models have no quota.
+    """
+    base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+    url = f"{base_url}/api/chat"
+
+    text_content = _extract_prompt_text(contents)
+    messages = []
+    if system_instruction:
+        messages.append({"role": "system", "content": str(system_instruction)})
+    messages.append({"role": "user", "content": text_content})
+
+    payload = {
+        "model": "llama4:latest",
+        "messages": messages,
+        "stream": True,
+        "options": {"temperature": 0.2, "num_predict": 2048},
+    }
+
+    logger.info("Streaming with Ollama fallback model: llama4:latest")
+    async with httpx.AsyncClient(timeout=180.0) as http_client:
+        async with http_client.stream("POST", url, json=payload) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line:
+                    continue
+                try:
+                    chunk_json = json.loads(line)
+                    delta = chunk_json.get("message", {}).get("content", "")
+                    if delta:
+                        yield delta
+                except Exception:
+                    continue
+
 
 async def generate_content_with_fallback(
-    client: genai.Client,
+    client: Optional[genai.Client],
     contents: Any,
     config: Optional[Any] = None,
 ) -> Any:
     """
-    A robust wrapper around client.models.generate_content that automatically
-    rotates through configured Gemini models upon encountering quota limits (429),
-    server spikes (503), or deprecated/unavailable models (404).
+    Attempts to generate content using GEMINI_AVAILABLE_MODELS first.
+    If no quota or models fail, automatically switches to 'llama4:latest'.
     """
     models = get_gemini_fallback_models()
-
     last_exception = None
 
-    for i, model_name in enumerate(models):
-        logger.info(f"Attempting Gemini model: {model_name}")
+    if client:
+        for i, model_name in enumerate(models):
+            logger.info(f"Attempting Gemini model: {model_name}")
+            try:
+                if hasattr(client, "aio") and hasattr(client.aio, "models"):
+                    response = await client.aio.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                else:
+                    response = await asyncio.to_thread(
+                        client.models.generate_content,
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
 
-        try:
-            response = await asyncio.to_thread(
-                client.models.generate_content,
-                model=model_name,
-                contents=contents,
-                config=config,
-            )
+                if i > 0:
+                    logger.info(f"Gemini fallback succeeded with model: {model_name}")
+                return response
+            except Exception as e:
+                last_exception = e
+                if is_rotatable_model_error(e):
+                    logger.warning(f"Gemini model {model_name} unavailable or quota exceeded ({e}). Moving to next model.")
+                    continue
+                else:
+                    logger.warning(f"Gemini model {model_name} encountered error: {e}. Checking next model or llama4 fallback.")
+                    continue
 
-            if i > 0:
-                logger.info(f"Gemini fallback succeeded with model: {model_name}")
+    logger.warning("All Gemini models exhausted or no quota. Switching to Ollama 'llama4:latest'.")
+    sys_inst = None
+    resp_mime = None
+    if config:
+        if hasattr(config, "system_instruction"):
+            sys_inst = getattr(config, "system_instruction", None)
+        elif isinstance(config, dict) and "system_instruction" in config:
+            sys_inst = config.get("system_instruction")
+        if hasattr(config, "response_mime_type"):
+            resp_mime = getattr(config, "response_mime_type", None)
+        elif isinstance(config, dict) and "response_mime_type" in config:
+            resp_mime = config.get("response_mime_type")
 
-            return response
-
-        except Exception as e:
-            last_exception = e
-            if is_rotatable_model_error(e):
-                logger.warning(f"Gemini model {model_name} unavailable or quota exceeded ({e}). Moving to next model.")
-                continue
-            else:
-                # Non-rotatable fatal error, re-raise immediately
-                raise e
-
-    print("no quota")
-    logger.error("no quota")
-    raise RuntimeError("no quota")
+    try:
+        return await generate_with_llama4(
+            contents=contents,
+            system_instruction=sys_inst,
+            response_mime_type=resp_mime,
+        )
+    except Exception as ollama_err:
+        logger.error(f"Fallback to llama4:latest also encountered error: {ollama_err}")
+        if last_exception:
+            raise last_exception
+        raise ollama_err

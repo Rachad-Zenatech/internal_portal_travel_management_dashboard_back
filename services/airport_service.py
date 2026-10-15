@@ -1,82 +1,167 @@
-from typing import List, Dict, Any
+import logging
+import re
+from typing import List, Dict, Any, Optional
+import airportsdata
 
-AIRPORTS_DATA: List[Dict[str, str]] = [
-    {"iata": "YYZ", "name": "Toronto Pearson International Airport", "city": "Toronto", "country": "Canada", "tz": "America/Toronto"},
-    {"iata": "YVR", "name": "Vancouver International Airport", "city": "Vancouver", "country": "Canada", "tz": "America/Vancouver"},
-    {"iata": "YUL", "name": "Montréal-Trudeau International Airport", "city": "Montreal", "country": "Canada", "tz": "America/Montreal"},
-    {"iata": "YYC", "name": "Calgary International Airport", "city": "Calgary", "country": "Canada", "tz": "America/Edmonton"},
-    {"iata": "YEG", "name": "Edmonton International Airport", "city": "Edmonton", "country": "Canada", "tz": "America/Edmonton"},
-    {"iata": "YOW", "name": "Ottawa Macdonald-Cartier International Airport", "city": "Ottawa", "country": "Canada", "tz": "America/Toronto"},
-    {"iata": "YHZ", "name": "Halifax Stanfield International Airport", "city": "Halifax", "country": "Canada", "tz": "America/Halifax"},
-    {"iata": "YWG", "name": "Winnipeg James Armstrong Richardson International", "city": "Winnipeg", "country": "Canada", "tz": "America/Winnipeg"},
-    {"iata": "YTZ", "name": "Billy Bishop Toronto City Airport", "city": "Toronto", "country": "Canada", "tz": "America/Toronto"},
-    {"iata": "YYJ", "name": "Victoria International Airport", "city": "Victoria", "country": "Canada", "tz": "America/Vancouver"},
-    {"iata": "YLW", "name": "Kelowna International Airport", "city": "Kelowna", "country": "Canada", "tz": "America/Vancouver"},
-    {"iata": "YQB", "name": "Québec City Jean Lesage International Airport", "city": "Quebec City", "country": "Canada", "tz": "America/Montreal"},
-    {"iata": "YXE", "name": "Saskatoon John G. Diefenbaker International", "city": "Saskatoon", "country": "Canada", "tz": "America/Regina"},
-    {"iata": "YQR", "name": "Regina International Airport", "city": "Regina", "country": "Canada", "tz": "America/Regina"},
-    {"iata": "YYT", "name": "St. John's International Airport", "city": "St. John's", "country": "Canada", "tz": "America/St_Johns"},
-    
+logger = logging.getLogger("airport_service")
+
+# Common country code to full name mapping
+COUNTRY_NAMES: Dict[str, str] = {
+    "CA": "Canada",
+    "US": "United States",
+    "GB": "United Kingdom",
+    "FR": "France",
+    "DE": "Germany",
+    "IT": "Italy",
+    "ES": "Spain",
+    "NL": "Netherlands",
+    "IE": "Ireland",
+    "CH": "Switzerland",
+    "JP": "Japan",
+    "KR": "South Korea",
+    "CN": "China",
+    "HK": "Hong Kong",
+    "SG": "Singapore",
+    "AE": "United Arab Emirates",
+    "AU": "Australia",
+    "NZ": "New Zealand",
+    "MX": "Mexico",
+    "BR": "Brazil",
+    "IN": "India",
+    "ZA": "South Africa",
+    "PT": "Portugal",
+    "GR": "Greece",
+    "AT": "Austria",
+    "BE": "Belgium",
+    "DK": "Denmark",
+    "SE": "Sweden",
+    "NO": "Norway",
+    "FI": "Finland",
+}
+
+# Major international corporate and commercial hubs
+MAJOR_HUBS: List[str] = [
+    # Canada
+    "YYZ", "YVR", "YUL", "YYC", "YOW", "YHZ", "YEG", "YWG", "YTZ", "YQB", "YYJ", "YLW", "YXE", "YQR", "YYT",
     # United States
-    {"iata": "JFK", "name": "John F. Kennedy International Airport", "city": "New York", "country": "United States", "tz": "America/New_York"},
-    {"iata": "EWR", "name": "Newark Liberty International Airport", "city": "Newark", "country": "United States", "tz": "America/New_York"},
-    {"iata": "LGA", "name": "LaGuardia Airport", "city": "New York", "country": "United States", "tz": "America/New_York"},
-    {"iata": "LAX", "name": "Los Angeles International Airport", "city": "Los Angeles", "country": "United States", "tz": "America/Los_Angeles"},
-    {"iata": "SFO", "name": "San Francisco International Airport", "city": "San Francisco", "country": "United States", "tz": "America/Los_Angeles"},
-    {"iata": "ORD", "name": "O'Hare International Airport", "city": "Chicago", "country": "United States", "tz": "America/Chicago"},
-    {"iata": "MIA", "name": "Miami International Airport", "city": "Miami", "country": "United States", "tz": "America/New_York"},
-    {"iata": "DFW", "name": "Dallas/Fort Worth International Airport", "city": "Dallas", "country": "United States", "tz": "America/Chicago"},
-    {"iata": "SEA", "name": "Seattle-Tacoma International Airport", "city": "Seattle", "country": "United States", "tz": "America/Los_Angeles"},
-    {"iata": "BOS", "name": "Logan International Airport", "city": "Boston", "country": "United States", "tz": "America/New_York"},
-    {"iata": "LAS", "name": "Harry Reid International Airport", "city": "Las Vegas", "country": "United States", "tz": "America/Los_Angeles"},
-    {"iata": "ATL", "name": "Hartsfield-Jackson Atlanta International Airport", "city": "Atlanta", "country": "United States", "tz": "America/New_York"},
-    {"iata": "DEN", "name": "Denver International Airport", "city": "Denver", "country": "United States", "tz": "America/Denver"},
-    {"iata": "PHX", "name": "Phoenix Sky Harbor International Airport", "city": "Phoenix", "country": "United States", "tz": "America/Phoenix"},
-    {"iata": "MCO", "name": "Orlando International Airport", "city": "Orlando", "country": "United States", "tz": "America/New_York"},
-    {"iata": "SAN", "name": "San Diego International Airport", "city": "San Diego", "country": "United States", "tz": "America/Los_Angeles"},
-    {"iata": "IAD", "name": "Washington Dulles International Airport", "city": "Washington D.C.", "country": "United States", "tz": "America/New_York"},
-
+    "LAX", "JFK", "SFO", "ORD", "EWR", "LGA", "DFW", "LAS", "MIA", "SEA", "BOS", "ATL", "DEN", "PHX", "MCO", "SAN", "IAD", "DCA", "IAH", "MSP", "DTW",
     # International Hubs
-    {"iata": "LHR", "name": "Heathrow Airport", "city": "London", "country": "United Kingdom", "tz": "Europe/London"},
-    {"iata": "LGW", "name": "Gatwick Airport", "city": "London", "country": "United Kingdom", "tz": "Europe/London"},
-    {"iata": "CDG", "name": "Charles de Gaulle Airport", "city": "Paris", "country": "France", "tz": "Europe/Paris"},
-    {"iata": "FRA", "name": "Frankfurt Airport", "city": "Frankfurt", "country": "Germany", "tz": "Europe/Berlin"},
-    {"iata": "AMS", "name": "Amsterdam Airport Schiphol", "city": "Amsterdam", "country": "Netherlands", "tz": "Europe/Amsterdam"},
-    {"iata": "DUB", "name": "Dublin Airport", "city": "Dublin", "country": "Ireland", "tz": "Europe/Dublin"},
-    {"iata": "HND", "name": "Tokyo Haneda Airport", "city": "Tokyo", "country": "Japan", "tz": "Asia/Tokyo"},
-    {"iata": "NRT", "name": "Narita International Airport", "city": "Tokyo", "country": "Japan", "tz": "Asia/Tokyo"},
-    {"iata": "ICN", "name": "Incheon International Airport", "city": "Seoul", "country": "South Korea", "tz": "Asia/Seoul"},
-    {"iata": "HKG", "name": "Hong Kong International Airport", "city": "Hong Kong", "country": "Hong Kong", "tz": "Asia/Hong_Kong"},
-    {"iata": "SIN", "name": "Singapore Changi Airport", "city": "Singapore", "country": "Singapore", "tz": "Asia/Singapore"},
-    {"iata": "DXB", "name": "Dubai International Airport", "city": "Dubai", "country": "United Arab Emirates", "tz": "Asia/Dubai"},
-    {"iata": "SYD", "name": "Sydney Kingsford Smith Airport", "city": "Sydney", "country": "Australia", "tz": "Australia/Sydney"},
-    {"iata": "MEL", "name": "Melbourne Airport", "city": "Melbourne", "country": "Australia", "tz": "Australia/Melbourne"},
+    "LHR", "LGW", "CDG", "ORY", "FRA", "AMS", "DUB", "HND", "NRT", "ICN", "HKG", "SIN", "DXB", "SYD", "MEL",
 ]
+MAJOR_HUBS_SET = set(MAJOR_HUBS)
 
-def search_airports(query: str, limit: int = 15) -> List[Dict[str, str]]:
+# Load global airport dataset from airportsdata library
+_RAW_AIRPORTS: Dict[str, Dict[str, Any]] = {}
+try:
+    _RAW_AIRPORTS = airportsdata.load("IATA")
+    logger.info(f"Loaded {len(_RAW_AIRPORTS)} airports from airportsdata library")
+except Exception as e:
+    logger.error(f"Failed to load airportsdata: {e}")
+
+
+def _format_airport(raw: Dict[str, Any]) -> Dict[str, str]:
+    """Formats raw airportsdata entry into application Airport structure."""
+    iata = (raw.get("iata") or "").strip().upper()
+    country_code = raw.get("country", "")
+    country_name = COUNTRY_NAMES.get(country_code, country_code or "Unknown")
+
+    city = raw.get("city") or ""
+    # Normalize common metro names
+    if iata == "YYZ" and "Toronto" not in city:
+        city = "Toronto"
+    elif iata == "EWR" and "New York" not in city:
+        city = "New York / Newark"
+
+    return {
+        "iata": iata,
+        "name": raw.get("name") or f"{iata} Airport",
+        "city": city,
+        "country": country_name,
+        "tz": raw.get("tz") or "UTC",
+    }
+
+
+def search_airports(query: str, limit: int = 20) -> List[Dict[str, str]]:
+    """
+    Searches worldwide airports from airportsdata library.
+    Prioritizes:
+    1. Exact IATA shortcode matches
+    2. Prefix IATA shortcode matches (with major hubs ranked first)
+    3. Word-boundary matches on city and name
+    4. Substring matches
+    """
     q = (query or "").strip().lower()
+
+    # Empty query: return default corporate hubs in preferred order
     if not q:
-        return AIRPORTS_DATA[:limit]
-    
-    # Exact code match first
-    exact_code = [a for a in AIRPORTS_DATA if a["iata"].lower() == q]
-    
-    # Prefix code matches
-    prefix_code = [a for a in AIRPORTS_DATA if a["iata"].lower().startswith(q) and a not in exact_code]
-    
-    # Name, city, country matches
-    other_matches = [
-        a for a in AIRPORTS_DATA
-        if (q in a["city"].lower() or q in a["name"].lower() or q in a["country"].lower())
-        and a not in exact_code and a not in prefix_code
+        results = []
+        for code in MAJOR_HUBS:
+            if code in _RAW_AIRPORTS:
+                results.append(_format_airport(_RAW_AIRPORTS[code]))
+                if len(results) >= limit:
+                    break
+        return results
+
+    # 1. Exact IATA code match
+    exact_code = [_RAW_AIRPORTS[k] for k in _RAW_AIRPORTS if k.lower() == q]
+
+    # 2. Prefix IATA code match
+    prefix_code = [
+        _RAW_AIRPORTS[k] for k in _RAW_AIRPORTS
+        if k.lower().startswith(q) and k.lower() != q
     ]
-    
-    results = exact_code + prefix_code + other_matches
-    return results[:limit]
+    prefix_code.sort(key=lambda r: (0 if r.get("iata") in MAJOR_HUBS_SET else 1, r.get("iata", "")))
+
+    seen_iata = {r.get("iata") for r in (exact_code + prefix_code) if r.get("iata")}
+
+    # 3. Word-boundary matches on city
+    pattern = re.compile(r"\b" + re.escape(q), re.IGNORECASE)
+    wb_city = []
+    for k, raw in _RAW_AIRPORTS.items():
+        if raw.get("iata") not in seen_iata and raw.get("city"):
+            if pattern.search(raw["city"]):
+                wb_city.append(raw)
+                seen_iata.add(raw["iata"])
+    wb_city.sort(key=lambda r: (0 if r.get("iata") in MAJOR_HUBS_SET else 1, r.get("name", "")))
+
+    # 4. Word-boundary matches on airport name
+    wb_name = []
+    for k, raw in _RAW_AIRPORTS.items():
+        if raw.get("iata") not in seen_iata and raw.get("name"):
+            if pattern.search(raw["name"]):
+                wb_name.append(raw)
+                seen_iata.add(raw["iata"])
+    wb_name.sort(key=lambda r: (0 if r.get("iata") in MAJOR_HUBS_SET else 1, r.get("name", "")))
+
+    # 5. General substring matches on city, name, or country
+    sub_matches = []
+    for k, raw in _RAW_AIRPORTS.items():
+        if raw.get("iata") not in seen_iata:
+            c_name = COUNTRY_NAMES.get(raw.get("country", ""), "")
+            if (
+                q in raw.get("city", "").lower()
+                or q in raw.get("name", "").lower()
+                or q in c_name.lower()
+            ):
+                sub_matches.append(raw)
+                seen_iata.add(raw["iata"])
+                if len(sub_matches) >= 50:
+                    break
+    sub_matches.sort(key=lambda r: (0 if r.get("iata") in MAJOR_HUBS_SET else 1, r.get("name", "")))
+
+    combined = exact_code + prefix_code + wb_city + wb_name + sub_matches
+    return [_format_airport(r) for r in combined[:limit]]
+
 
 def get_airport_by_code(code: str) -> Dict[str, str]:
+    """Retrieves airport details by 3-letter IATA shortcode."""
     c = (code or "").strip().upper()
-    for a in AIRPORTS_DATA:
-        if a["iata"] == c:
-            return a
-    return {"iata": c, "name": f"{c} Airport", "city": c, "country": "Unknown", "tz": "UTC"}
+    if c in _RAW_AIRPORTS:
+        return _format_airport(_RAW_AIRPORTS[c])
+    return {
+        "iata": c,
+        "name": f"{c} Airport",
+        "city": c,
+        "country": "Unknown",
+        "tz": "UTC",
+    }

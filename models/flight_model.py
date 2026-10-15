@@ -68,6 +68,7 @@ class FlightSearchResultItem(BaseModel):
     provider_price: Optional[float] = None
     booking_url: str
     source: str = "google_flights_collector"
+    flight_category: Optional[str] = "Top Departing Flight"
     collected_at: datetime
     completeness: str = "complete"
 

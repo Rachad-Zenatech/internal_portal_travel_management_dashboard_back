@@ -490,6 +490,11 @@ class TravelReceiptBase(BaseModel):
     policy: Optional[str] = "Standard Corporate Travel Policy"
     amount_cad: Optional[float] = None
     exchange_rate: Optional[float] = 1.0
+    subtotal_amount: Optional[float] = None
+    discount_amount: Optional[float] = 0.0
+    net_subtotal: Optional[float] = None
+    calculation_verified: Optional[bool] = False
+    discount_details: Optional[str] = None
     description: Optional[str] = None
     is_reimbursable: Optional[bool] = False
     is_billable: Optional[bool] = False
@@ -525,6 +530,11 @@ class ReceiptExtractionResult(BaseModel):
     total_amount: float
     tax_amount: float = 0.0
     tip_amount: float = 0.0
+    subtotal_amount: Optional[float] = None
+    discount_amount: Optional[float] = 0.0
+    net_subtotal: Optional[float] = None
+    calculation_verified: Optional[bool] = False
+    discount_details: Optional[str] = None
     currency: str = "USD"
     expense_category: str = "other"
     payment_method: Optional[str] = "Corporate Card"

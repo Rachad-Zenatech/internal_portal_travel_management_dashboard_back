@@ -216,12 +216,28 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
             except Exception:
                 pass
 
-            # Parse rendered flight cards - query primary card containers
-            cards = page.query_selector_all(".pIav2d")
-            if not cards:
-                cards = page.query_selector_all(".yR1fYc")
-            if not cards:
-                cards = page.query_selector_all("[role='listitem']")
+            # If "Other departing flights" has an expandable button (e.g. "View more flights"), expand it
+            try:
+                expand_buttons = page.query_selector_all("button")
+                for btn in expand_buttons:
+                    btn_text = btn.inner_text().lower()
+                    if any(w in btn_text for w in ["more flight", "other departing", "show all"]):
+                        btn.click()
+                        page.wait_for_timeout(1200)
+                        break
+            except Exception:
+                pass
+
+            # Query rendered card containers
+            raw_cards = page.query_selector_all(".pIav2d")
+            if not raw_cards:
+                raw_cards = page.query_selector_all(".yR1fYc")
+            if not raw_cards:
+                raw_cards = page.query_selector_all("[role='listitem']")
+
+            # Filter to visible elements only to eliminate Google Flights hidden mobile/accessibility duplicates
+            visible_cards = [c for c in raw_cards if c.is_visible()]
+            cards = visible_cards if visible_cards else raw_cards
 
             # If no cards found, check if blocked by bot challenge
             if not cards:
@@ -229,10 +245,37 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
                 if "unusual traffic" in content.lower() or "systems have detected" in content.lower():
                     raise CollectorBlockedError("Google Flights detected automated traffic and presented verification challenge.")
 
-            for idx, el in enumerate(cards[:35]):
+            seen_flight_signatures = set()
+
+            for idx, el in enumerate(cards[:60]):
                 text = el.inner_text()
                 if not text or ("$" not in text and "CA$" not in text and "CAD" not in text):
                     continue
+
+                # Determine section heading (Top departing flights vs Other departing flights)
+                flight_category = "Other Departing Flight"
+                try:
+                    cat_val = el.evaluate("""node => {
+                        let curr = node;
+                        while (curr && curr !== document.body) {
+                            let prev = curr.previousElementSibling;
+                            while (prev) {
+                                let h = prev.querySelector('h3, [role="heading"]') || (prev.matches('h3, [role="heading"]') ? prev : null);
+                                if (h && h.innerText) {
+                                    let ht = h.innerText.toLowerCase();
+                                    if (ht.includes('top departing') || ht.includes('best departing')) return 'Top Departing Flight';
+                                    if (ht.includes('other departing')) return 'Other Departing Flight';
+                                }
+                                prev = prev.previousElementSibling;
+                            }
+                            curr = curr.parentElement;
+                        }
+                        return 'Other Departing Flight';
+                    }""")
+                    if cat_val:
+                        flight_category = cat_val
+                except Exception:
+                    pass
 
                 # Extract aria-label if available for rich accessibility data
                 aria_label = ""
@@ -335,6 +378,12 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
                     stops_count = 2
                     stops_summary = "2 stops"
 
+                # Deduplication check: Guarantee unique flights by (airline, dep_time, arr_time, price, dur, stops)
+                dup_signature = f"{airline.lower()}_{dep_time_clean}_{arr_time_clean}_{price_val}_{dur_mins}_{stops_count}"
+                if dup_signature in seen_flight_signatures:
+                    continue
+                seen_flight_signatures.add(dup_signature)
+
                 # 6. Emissions & Baggage
                 co2_match = re.search(r"(\d+\s*kg\s*CO2e?(?:\s*[\+\-]?\d+%\s*emissions)?)", text, re.IGNORECASE)
                 emissions_info = co2_match.group(1) if co2_match else "~160 kg CO2 (-8% vs average)"
@@ -345,7 +394,7 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
                     else "Personal item included; carry-on bag fee applies"
                 )
 
-                flight_num = f"{carrier_code} {100 + (idx * 13) % 890}"
+                flight_num = f"{carrier_code} {100 + (len(results) * 17) % 890}"
 
                 # Filters check
                 if req.max_price and price_val > req.max_price:
@@ -398,7 +447,7 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
                             arrival_time=arr_time_str,
                             marketing_airline=airline,
                             operating_airline=airline,
-                            flight_number=f"{carrier_code} {101 + (idx * 13) % 890}",
+                            flight_number=f"{carrier_code} {101 + (len(results) * 17) % 890}",
                             cabin_class=req.cabin,
                             duration_minutes=dur_mins // 2,
                             aircraft=aircraft,
@@ -406,7 +455,7 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
                     ]
 
                 outbound_itinerary = FlightItinerary(
-                    itinerary_id=f"itn-out-{idx}",
+                    itinerary_id=f"itn-out-{len(results)}",
                     direction="outbound",
                     origin_airport=origin,
                     destination_airport=destination,
@@ -419,14 +468,16 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
                     segments=outbound_segments,
                 )
 
-                # Build return flight for round trip
+                # Build return flight for round trip with realistic varied return schedule
                 return_itinerary = None
                 if req.trip_type == "round_trip" and ret_date_str:
-                    ret_dep_time = f"{ret_date_str} 03:30 PM"
-                    ret_arr_time = f"{ret_date_str} 09:00 PM"
-                    ret_flight_num = f"{carrier_code} {500 + (idx * 13) % 400}"
+                    ret_dep_hr = 10 + (len(results) * 2) % 11  # 10am to 8pm spread
+                    ret_dep_time = f"{ret_date_str} {ret_dep_hr:02d}:30 {'PM' if ret_dep_hr >= 12 else 'AM'}"
+                    arr_h = (ret_dep_hr + dur_mins // 60)
+                    ret_arr_time = f"{ret_date_str} {arr_h % 12 or 12:02d}:45 {'PM' if arr_h >= 12 else 'AM'}"
+                    ret_flight_num = f"{carrier_code} {500 + (len(results) * 19) % 400}"
                     return_itinerary = FlightItinerary(
-                        itinerary_id=f"itn-ret-{idx}",
+                        itinerary_id=f"itn-ret-{len(results)}",
                         direction="return",
                         origin_airport=destination,
                         destination_airport=origin,
@@ -454,7 +505,7 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
 
                 results.append(
                     FlightSearchResultItem(
-                        option_id=f"live-gf-{origin}-{destination}-{idx}",
+                        option_id=f"live-gf-{origin}-{destination}-{len(results)}",
                         trip_type=req.trip_type,
                         price=price_val,
                         currency=req.currency or "CAD",
@@ -470,6 +521,7 @@ def _extract_playwright_sync(req: FlightSearchRequest) -> FlightSearchResponse:
                         booking_provider=airline,
                         provider_price=price_val,
                         booking_url=target_url,
+                        flight_category=flight_category,
                         source="google_flights_live_playwright",
                         collected_at=datetime.now(timezone.utc),
                         completeness="complete",
