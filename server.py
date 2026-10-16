@@ -44,10 +44,12 @@ from tools.log_router import router as log_router
 from tools.graph_router import router as graph_router
 from tools.travel_router import router as travel_router
 from tools.flight_router import router as flight_router
+from tools.marketing_costs_router import router as marketing_costs_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, ask_gemini, ask_gemini_stream, sync_mcp_tools_to_vector_db
 from services.graph_sync_job import graph_sync_loop
+from services.marketing_event_sync import marketing_event_sync_enabled, marketing_event_sync_loop
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -85,6 +87,8 @@ async def lifespan(app: FastAPI):
             await setup_flight_schema()
             from postgresql_db.notifications_schema import ensure_notifications_schema
             await ensure_notifications_schema()
+            from services.marketing_event_sync import ensure_marketing_link_schema
+            await ensure_marketing_link_schema()
         except Exception as schema_err:
             logger.warning(f"Schema verification note: {schema_err}")
     except Exception:
@@ -118,6 +122,19 @@ async def lifespan(app: FastAPI):
         logger.info(
             "Graph background sync disabled (set GRAPH_BACKGROUND_SYNC_ENABLED=true to enable)",
             extra={"event": "graph_sync_disabled"},
+        )
+
+    # Bring events from the Marketing portal into travel_events (if enabled)
+    if marketing_event_sync_enabled():
+        marketing_sync_task = asyncio.create_task(marketing_event_sync_loop(), name="marketing-event-sync")
+        marketing_sync_task.add_done_callback(
+            partial(log_background_task_result, task_name="marketing-event-sync")
+        )
+        background_tasks.append(marketing_sync_task)
+    else:
+        logger.info(
+            "Marketing event sync disabled (set MARKETING_EVENT_SYNC_ENABLED=true to enable)",
+            extra={"event": "marketing_event_sync_disabled"},
         )
 
     # 4. Initialize Event-Driven MQTT Service Presence & Bus
@@ -288,6 +305,8 @@ app.include_router(graph_router, prefix="/api", tags=["Microsoft Graph"], depend
 # Travel Management API (already prefixed with /api/travel)
 app.include_router(travel_router)
 app.include_router(flight_router)
+# Costs the Marketing portal reads (own service-token check inside)
+app.include_router(marketing_costs_router)
 
 
 # --- Session Middleware ---

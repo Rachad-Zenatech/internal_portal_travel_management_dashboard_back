@@ -42,6 +42,26 @@ CREATE INDEX IF NOT EXISTS idx_travel_receipts_user_email ON travel_receipts(LOW
 CREATE INDEX IF NOT EXISTS idx_travel_receipts_status ON travel_receipts(status);
 CREATE INDEX IF NOT EXISTS idx_travel_receipts_date ON travel_receipts(transaction_date DESC);
 CREATE INDEX IF NOT EXISTS idx_travel_receipts_category ON travel_receipts(expense_category);
+
+-- Columns the receipt endpoints write (tools/travel_router.py create_receipt/update_receipt) that older setups lack.
+-- Only ALTERs when one is missing, so startup doesn't wait for an exclusive lock on every run.
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'travel_receipts'
+          AND column_name IN ('policy', 'amount_cad', 'exchange_rate', 'description', 'is_reimbursable',
+                              'is_billable', 'project_code', 'attendees')) < 8 THEN
+        ALTER TABLE travel_receipts ADD COLUMN IF NOT EXISTS policy VARCHAR(150) DEFAULT 'Standard Corporate Travel Policy';
+        ALTER TABLE travel_receipts ADD COLUMN IF NOT EXISTS amount_cad NUMERIC(12, 2);
+        ALTER TABLE travel_receipts ADD COLUMN IF NOT EXISTS exchange_rate NUMERIC(8, 4) DEFAULT 1.0000;
+        ALTER TABLE travel_receipts ADD COLUMN IF NOT EXISTS description TEXT;
+        ALTER TABLE travel_receipts ADD COLUMN IF NOT EXISTS is_reimbursable BOOLEAN DEFAULT FALSE;
+        ALTER TABLE travel_receipts ADD COLUMN IF NOT EXISTS is_billable BOOLEAN DEFAULT FALSE;
+        ALTER TABLE travel_receipts ADD COLUMN IF NOT EXISTS project_code VARCHAR(100);
+        ALTER TABLE travel_receipts ADD COLUMN IF NOT EXISTS attendees TEXT;
+    END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS idx_travel_receipts_updated_at ON travel_receipts(updated_at);
 """
 
 SAMPLE_RECEIPTS = [

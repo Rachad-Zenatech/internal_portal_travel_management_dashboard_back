@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from datetime import datetime, timezone, timedelta, date
 from typing import List, Optional
 from uuid import UUID, uuid4
@@ -65,6 +66,7 @@ from services.notification_service import create_notification
 from models.notification_model import NotificationCreate
 from models.flight_model import FlightSearchRequest
 from services.flight_collector_service import collector_service
+from services.marketing_event_sync import refresh_marketing_budget_spent, schedule_marketing_status_push
 import re
 
 logger = logging.getLogger(__name__)
@@ -165,7 +167,11 @@ TESTING_AUTO_TRAVELERS = [
 ]
 
 async def ensure_testing_attendees_for_event(event_id):
-    """Auto-enrolls testing leads Rachad and Alvin to all events until site is posted to AWS."""
+    """Auto-enrolls testing leads Rachad and Alvin to all events until site is posted to AWS.
+
+    Off when TRAVEL_TEST_TRAVELLERS_ENABLED is false; never on events that come from the Marketing portal."""
+    if os.getenv("TRAVEL_TEST_TRAVELLERS_ENABLED", "true").strip().lower() not in {"1", "true", "yes", "on"}:
+        return
     try:
         for tester in TESTING_AUTO_TRAVELERS:
             existing = await fetch_one(
@@ -182,7 +188,12 @@ async def ensure_testing_attendees_for_event(event_id):
                         id, event_id, user_id, attendee_name, attendee_email,
                         role_in_event, attendance_status, flight_details,
                         lodging_details, stipend_amount, special_luggage_assigned, notes
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                    )
+                    SELECT $1::uuid, $2::uuid, $3::uuid, $4::varchar, $5::varchar, $6::varchar, $7::varchar,
+                           $8::varchar, $9::varchar, $10::numeric, $11::varchar, $12::text
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM travel_events WHERE id = $2::uuid AND marketing_event_code IS NOT NULL
+                    )
                     """,
                     uuid4(),
                     event_id,
@@ -206,7 +217,11 @@ async def list_events():
         SELECT e.*,
                COUNT(DISTINCT a.id) as attendees_count,
                COALESCE(SUM(DISTINCT b.total_allocated), 0) as total_budget_allocated,
-               COALESCE(SUM(DISTINCT b.total_spent), 0) as total_budget_spent
+               COALESCE(SUM(DISTINCT b.total_spent), 0) as total_budget_spent,
+               COALESCE(SUM(DISTINCT b.total_allocated), 0) - COALESCE(SUM(DISTINCT b.total_spent), 0)
+                   as budget_remaining,
+               COALESCE(MAX(b.currency) FILTER (WHERE b.marketing_event_code IS NOT NULL), MAX(b.currency))
+                   as budget_currency
         FROM travel_events e
         LEFT JOIN event_attendees a ON e.id = a.event_id
         LEFT JOIN travel_budgets b ON e.id = b.event_id
@@ -222,6 +237,8 @@ async def list_events():
 
 @router.post("/events", status_code=status.HTTP_201_CREATED)
 async def create_event(payload: TravelEventCreate):
+    # For now every event comes from the Marketing portal (services/marketing_event_sync.py)
+    raise HTTPException(status_code=403, detail="Events are created in the Marketing portal.")
     event_id = uuid4()
     insert_sql = """
         INSERT INTO travel_events (
@@ -328,8 +345,19 @@ async def get_event(event_id: UUID):
         "SELECT * FROM travel_special_coverages WHERE event_id = $1", event_id
     )
 
+    event_out = dict(event)
+    allocated = sum(float(b.get("total_allocated") or 0) for b in budgets)
+    spent = sum(float(b.get("total_spent") or 0) for b in budgets)
+    linked_budget = next((b for b in budgets if b.get("marketing_event_code")), budgets[0] if budgets else None)
+    event_out.update({
+        "total_budget_allocated": round(allocated, 2),
+        "total_budget_spent": round(spent, 2),
+        "budget_remaining": round(allocated - spent, 2),
+        "budget_currency": linked_budget.get("currency") if linked_budget else None,
+    })
+
     return {
-        "event": dict(event),
+        "event": event_out,
         "attendees": attendees_list,
         "budgets": [dict(b) for b in budgets],
         "drone_gear": [dict(g) for g in gear],
@@ -340,6 +368,17 @@ async def get_event(event_id: UUID):
 
 @router.put("/events/{event_id}")
 async def update_event(event_id: UUID, payload: TravelEventBase):
+    existing = await fetch_one("SELECT * FROM travel_events WHERE id = $1", event_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Event not found")
+    if existing.get("marketing_event_code") and (
+        payload.title != existing["title"]
+        or payload.location != existing["location"]
+        or (payload.venue or None) != (existing["venue"] or None)
+        or payload.start_date != existing["start_date"]
+        or payload.end_date != existing["end_date"]
+    ):
+        raise HTTPException(status_code=409, detail="This event comes from the Marketing portal. Change it there.")
     update_sql = """
         UPDATE travel_events
         SET title = $1, event_type = $2, location = $3, venue = $4,
@@ -512,6 +551,7 @@ async def update_attendee_flight(attendee_id: UUID, payload: AttendeeFlightUpdat
                 payload.destination_city or "Destination Airport"
             )
 
+    schedule_marketing_status_push(attendee_id)  # fire and forget; tells the Marketing portal it's booked
     return {"message": "Flight booking updated successfully", "attendee_id": str(attendee_id)}
 
 
@@ -751,6 +791,7 @@ async def create_stipend(payload: TravelerStipendCreate):
         payload.status,
         payload.notes,
     )
+    await refresh_marketing_budget_spent(payload.event_id)
     return dict(row)
 
 
@@ -767,12 +808,15 @@ async def disburse_stipend(stipend_id: UUID):
     )
     if not row:
         raise HTTPException(status_code=404, detail="Stipend record not found")
+    await refresh_marketing_budget_spent(row["event_id"])
     return dict(row)
 
 
 @router.delete("/stipends/{stipend_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_stipend(stipend_id: UUID):
-    await execute("DELETE FROM traveler_stipends WHERE id = $1", stipend_id)
+    row = await execute("DELETE FROM traveler_stipends WHERE id = $1 RETURNING event_id", stipend_id)
+    if row and row["event_id"]:
+        await refresh_marketing_budget_spent(row["event_id"])
 
 
 # ---------------------------------------------------------------------------
@@ -2670,6 +2714,8 @@ async def create_receipt(payload: TravelReceiptCreate):
     """
     Saves a confirmed/reviewed receipt into the travel_receipts table with Zoho Expense attributes.
     """
+    if not payload.event_id:
+        raise HTTPException(status_code=422, detail="Choose the event this expense is for.")
     r_id = uuid4()
     exchange_rate = float(payload.exchange_rate or 1.0)
     amount_cad = float(payload.amount_cad) if payload.amount_cad is not None else round(payload.total_amount * exchange_rate, 2)
@@ -2746,6 +2792,7 @@ async def create_receipt(payload: TravelReceiptCreate):
         payload.project_code,
         payload.attendees,
     )
+    await refresh_marketing_budget_spent(payload.event_id)
     return dict(row)
 
 
@@ -2926,6 +2973,15 @@ async def update_receipt(receipt_id: UUID, payload: dict):
     if not existing:
         raise HTTPException(status_code=404, detail="Receipt not found")
 
+    event_id_val = payload.get("event_id", existing["event_id"])
+    try:
+        event_id_val = UUID(str(event_id_val)) if event_id_val and str(event_id_val).strip() not in (
+            "None", "all", "undefined", "null") else None
+    except (ValueError, TypeError):
+        event_id_val = None
+    if not event_id_val:
+        raise HTTPException(status_code=422, detail="Choose the event this expense is for.")
+
     status_val = payload.get("status", existing["status"])
     notes_val = payload.get("notes", existing["notes"])
     merchant_val = payload.get("merchant_name", existing["merchant_name"])
@@ -2950,6 +3006,7 @@ async def update_receipt(receipt_id: UUID, payload: dict):
             exchange_rate = $9,
             description = $10,
             payment_method = $11,
+            event_id = $12,
             updated_at = NOW()
         WHERE id = $1
         RETURNING *
@@ -2965,11 +3022,17 @@ async def update_receipt(receipt_id: UUID, payload: dict):
         exchange_rate_val,
         description_val,
         payment_method_val,
+        event_id_val,
     )
+    await refresh_marketing_budget_spent(event_id_val)
+    if existing["event_id"] and existing["event_id"] != event_id_val:
+        await refresh_marketing_budget_spent(existing["event_id"])
     return dict(row)
 
 
 @router.delete("/receipts/{receipt_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_receipt(receipt_id: UUID):
-    await execute("DELETE FROM travel_receipts WHERE id = $1", receipt_id)
+    row = await execute("DELETE FROM travel_receipts WHERE id = $1 RETURNING event_id", receipt_id)
+    if row and row["event_id"]:
+        await refresh_marketing_budget_spent(row["event_id"])
 
