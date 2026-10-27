@@ -168,41 +168,49 @@ TESTING_AUTO_TRAVELERS = [
     },
 ]
 
-async def ensure_testing_attendees_for_event(event_id):
-    """Auto-enrolls testing leads Rachad and Alvin to all events until site is posted to AWS."""
+async def ensure_testing_attendees(event_ids: Optional[List[UUID]] = None):
+    """Auto-enrolls testing leads Rachad and Alvin to events until site is posted to AWS.
+
+    Runs as a single batch statement. event_ids=None covers every event; ids that are
+    not real travel_events rows are skipped rather than violating the FK.
+    """
     try:
-        for tester in TESTING_AUTO_TRAVELERS:
-            existing = await fetch_one(
-                "SELECT id FROM event_attendees WHERE event_id = $1 AND LOWER(attendee_email) = LOWER($2)",
-                event_id,
-                tester["email"],
+        await execute(
+            """
+            INSERT INTO event_attendees (
+                id, event_id, user_id, attendee_name, attendee_email,
+                role_in_event, attendance_status, flight_details,
+                lodging_details, stipend_amount, special_luggage_assigned, notes
             )
-            if not existing:
-                user_row = await fetch_one("SELECT id FROM users WHERE LOWER(email) = LOWER($1)", tester["email"])
-                user_id = user_row["id"] if user_row else None
-                await execute(
-                    """
-                    INSERT INTO event_attendees (
-                        id, event_id, user_id, attendee_name, attendee_email,
-                        role_in_event, attendance_status, flight_details,
-                        lodging_details, stipend_amount, special_luggage_assigned, notes
-                    ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-                    """,
-                    uuid4(),
-                    event_id,
-                    user_id,
-                    tester["name"],
-                    tester["email"],
-                    tester["role"],
-                    "confirmed",
-                    tester["flight"],
-                    tester["room"],
-                    tester["stipend"],
-                    tester["pelican"],
-                    tester["notes"],
-                )
+            SELECT gen_random_uuid(), e.id, u.id, t.name, t.email,
+                   t.role, 'confirmed', t.flight,
+                   t.room, t.stipend, t.pelican, t.notes
+            FROM travel_events e
+            CROSS JOIN unnest(
+                $1::text[], $2::text[], $3::text[], $4::text[],
+                $5::text[], $6::numeric[], $7::text[], $8::text[]
+            ) AS t(name, email, role, flight, room, stipend, pelican, notes)
+            LEFT JOIN LATERAL (
+                SELECT id FROM users WHERE LOWER(email) = LOWER(t.email) LIMIT 1
+            ) u ON true
+            WHERE ($9::uuid[] IS NULL OR e.id = ANY($9::uuid[]))
+              AND NOT EXISTS (
+                  SELECT 1 FROM event_attendees ea
+                  WHERE ea.event_id = e.id AND LOWER(ea.attendee_email) = LOWER(t.email)
+              )
+            """,
+            [t["name"] for t in TESTING_AUTO_TRAVELERS],
+            [t["email"] for t in TESTING_AUTO_TRAVELERS],
+            [t["role"] for t in TESTING_AUTO_TRAVELERS],
+            [t["flight"] for t in TESTING_AUTO_TRAVELERS],
+            [t["room"] for t in TESTING_AUTO_TRAVELERS],
+            [t["stipend"] for t in TESTING_AUTO_TRAVELERS],
+            [t["pelican"] for t in TESTING_AUTO_TRAVELERS],
+            [t["notes"] for t in TESTING_AUTO_TRAVELERS],
+            event_ids,
+        )
     except Exception as e:
-        logger.warning(f"Could not auto-add testing attendees for event {event_id}: {e}")
+        logger.warning(f"Could not auto-add testing attendees: {e}")
 
 @router.get("/events")
 async def list_events():
@@ -217,9 +225,7 @@ async def list_events():
         GROUP BY e.id
         ORDER BY e.start_date ASC
     """
-    rows = await fetch_all(query)
-    for ev_row in rows:
-        await ensure_testing_attendees_for_event(ev_row["id"])
+    await ensure_testing_attendees()
     rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
@@ -273,7 +279,7 @@ async def create_event(payload: TravelEventCreate):
                 att.notes,
             )
 
-    await ensure_testing_attendees_for_event(event_id)
+    await ensure_testing_attendees([event_id])
     return dict(row)
 
 
@@ -282,7 +288,7 @@ async def get_event(event_id: UUID):
     event = await fetch_one("SELECT * FROM travel_events WHERE id = $1", event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
-    await ensure_testing_attendees_for_event(event_id)
+    await ensure_testing_attendees([event_id])
     attendees = await fetch_all(
         """
         SELECT ea.*,
@@ -541,9 +547,6 @@ async def list_budgets():
         ORDER BY b.created_at DESC
     """
     rows = await fetch_all(query)
-    for ev_row in rows:
-        await ensure_testing_attendees_for_event(ev_row["id"])
-    rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
 
@@ -715,6 +718,8 @@ async def delete_budget(budget_id: UUID):
 # ---------------------------------------------------------------------------
 @router.get("/stipends")
 async def list_stipends():
+    # Enroll testers first so their stipends are picked up by the sync below
+    await ensure_testing_attendees()
     # Sync any event attendees with stipend_amount > 0 into traveler_stipends if not yet tracked
     try:
         attendees_with_stipends = await fetch_all(
@@ -775,10 +780,6 @@ async def list_stipends():
         ORDER BY s.created_at DESC
     """
     rows = await fetch_all(query)
-    for ev_row in rows:
-        if ev_row.get("event_id"):
-            await ensure_testing_attendees_for_event(ev_row["event_id"])
-    rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
 
@@ -822,7 +823,7 @@ async def create_stipend(payload: TravelerStipendCreate):
                 payload.event_id,
                 payload.recipient_email,
             )
-            await ensure_testing_attendees_for_event(payload.event_id)
+            await ensure_testing_attendees([payload.event_id])
             ev = await fetch_one("SELECT title, location, start_date, end_date, status FROM travel_events WHERE id = $1", payload.event_id)
             if ev:
                 res["event_title"] = ev["title"]
@@ -867,9 +868,6 @@ async def list_coverages():
         LEFT JOIN travel_events e ON c.event_id = e.id
         ORDER BY c.start_date DESC
     """
-    rows = await fetch_all(query)
-    for ev_row in rows:
-        await ensure_testing_attendees_for_event(ev_row["id"])
     rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
@@ -924,9 +922,6 @@ async def list_drone_gear():
         ORDER BY g.created_at DESC
     """
     rows = await fetch_all(query)
-    for ev_row in rows:
-        await ensure_testing_attendees_for_event(ev_row["id"])
-    rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
 
@@ -980,10 +975,6 @@ async def list_luggage():
         ORDER BY m.case_code ASC
     """
     rows = await fetch_all(query)
-    for ev_row in rows:
-        if ev_row.get("event_id"):
-            await ensure_testing_attendees_for_event(ev_row["event_id"])
-    rows = await fetch_all(query)
     return [dict(r) for r in rows]
 
 
@@ -1025,7 +1016,7 @@ async def create_luggage_manifest(payload: SpecialLuggageManifestCreate):
         ev = await fetch_one("SELECT title FROM travel_events WHERE id = $1", payload.event_id)
         if ev:
             res["event_title"] = ev["title"]
-        await ensure_testing_attendees_for_event(payload.event_id)
+        await ensure_testing_attendees([payload.event_id])
     return res
 
 

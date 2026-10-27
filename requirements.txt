@@ -34,3 +34,4 @@ Babel>=2.14.0
 CurrencyConverter>=0.18.0
 paho-mqtt>=2.1.0
 aio-pika>=9.5.4
+airportsdata>=20260905
