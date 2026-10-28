@@ -229,6 +229,13 @@ def format_location(val: Any) -> str:
     return str(val)
 
 
+def _clip(val: Any, limit: int = 255) -> Any:
+    """Truncates strings to fit VARCHAR(limit) columns; non-strings pass through unchanged."""
+    if isinstance(val, str) and len(val) > limit:
+        return val[: limit - 1] + "…"
+    return val
+
+
 def extract_traveler_info(b: Dict[str, Any]) -> tuple:
     passengers = b.get("passengers") or []
     person = (
@@ -509,12 +516,12 @@ def _event_row(ev: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         row_id = _u.uuid5(_u.NAMESPACE_DNS, f"navan-event-{ev['navan_id']}")
     return {
         "id": row_id,
-        "title": ev["title"],
-        "location": format_location(raw.get("location") or raw.get("destination")),
+        "title": _clip(ev["title"]),
+        "location": _clip(format_location(raw.get("location") or raw.get("destination"))),
         "start_date": start.date(),
         "end_date": end.date(),
-        "coordinator_name": org.get("name") or raw.get("coordinator_name") or (organizer if isinstance(organizer, str) else None),
-        "coordinator_email": org.get("email") or raw.get("coordinator_email"),
+        "coordinator_name": _clip(org.get("name") or raw.get("coordinator_name") or (organizer if isinstance(organizer, str) else None)),
+        "coordinator_email": _clip(org.get("email") or raw.get("coordinator_email")),
         "status": _NAVAN_EVENT_STATUS.get(raw_status.upper(), raw_status.lower() or None),
         "navan_event_id": str(ev.get("trip_uuid") or ev["navan_id"]),
         "is_group_event": ev.get("is_group_event", False),
@@ -790,7 +797,7 @@ async def sync_navan_to_database(
                 for b in ev["bookings"]:
                     event_uuid_by_booking[id(b)] = row["id"]
                 for a in attendees:
-                    attendee_rows.append((row["id"], a["name"], a["email"], a["flight"], a["lodging"], float(a.get("flight_total_amount") or 0.0)))
+                    attendee_rows.append((row["id"], _clip(a["name"]), _clip(a["email"]), _clip(a["flight"]), _clip(a["lodging"]), float(a.get("flight_total_amount") or 0.0)))
 
             # 2. Purge previous synced records safely
             await conn.execute("DELETE FROM navan_bookings")
@@ -872,7 +879,7 @@ async def sync_navan_to_database(
                 grand_total = actual_booking_spend
                 usd_grand_total = actual_booking_spend
 
-                trip_name = (b.get("tripName") or b.get("reason") or b.get("eventName") or "").strip()
+                trip_name = _clip((b.get("tripName") or b.get("reason") or b.get("eventName") or "").strip())
                 matched_event_id = event_uuid_by_booking.get(id(b))
 
                 out_of_policy = bool(b.get("outOfPolicy"))
