@@ -33,6 +33,12 @@ _EXTRA_FIELDS = (
     "task_name",
     "environment",
     "error_type",
+    "host",
+    "has_session_cookie",
+    "pending_state_count",
+    "state_in_session",
+    "has_code",
+    "ms_error",
 )
 
 

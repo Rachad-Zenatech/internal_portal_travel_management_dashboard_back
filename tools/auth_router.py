@@ -71,6 +71,14 @@ async def microsoft_login(request: Request):
             extra={"event": "microsoft_oauth_not_registered"},
         )
         raise HTTPException(status_code=500, detail="Microsoft sign-in is not configured")
+    logger.info(
+        "Starting Microsoft OAuth redirect",
+        extra={
+            "event": "microsoft_oauth_login_started",
+            "host": request.headers.get("host"),
+            "has_session_cookie": "session" in request.cookies,
+        },
+    )
     try:
         return await client.authorize_redirect(request, redirect_uri, prompt="select_account")
     except Exception as exc:
@@ -86,11 +94,20 @@ async def microsoft_callback(request: Request):
         token = await oauth.microsoft.authorize_access_token(request)
         user_info = token.get('userinfo') or {}
     except Exception as exc:
+        # Diagnose state mismatches without logging the state value itself
+        returned_state = request.query_params.get("state") or ""
+        pending_states = [k for k in request.session if k.startswith("_state_microsoft_")]
         logger.warning(
             "Microsoft OAuth callback failed",
             extra={
                 "event": "microsoft_oauth_callback_failed",
                 "error_type": type(exc).__name__,
+                "host": request.headers.get("host"),
+                "has_session_cookie": "session" in request.cookies,
+                "pending_state_count": len(pending_states),
+                "state_in_session": f"_state_microsoft_{returned_state}" in request.session,
+                "has_code": "code" in request.query_params,
+                "ms_error": request.query_params.get("error"),
             },
         )
         import traceback
