@@ -1,32 +1,64 @@
 import json
+import logging
 from datetime import datetime
 from uuid import UUID
 from typing import Optional, Dict, Any, List, Tuple
 from postgresql_db.database import get_pool
 
+logger = logging.getLogger(__name__)
+
 async def log_audit_event(
     entity_type: str,
     entity_id: str,
     action: str,
-    user_id: UUID,
-    changes: Optional[Dict[str, Any]] = None
+    user_id: Optional[UUID] = None,
+    changes: Optional[Dict[str, Any]] = None,
+    old_value: Optional[Dict[str, Any]] = None,
+    new_value: Optional[Dict[str, Any]] = None,
+    ip_address: Optional[str] = None,
+    user_agent: Optional[str] = None
 ):
     """
     Records an event in the audit_logs table.
+    If user_id is None, it is tracked as a System-level audit event.
     """
-    pool = get_pool()
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, new_value)
-            VALUES ($1, $2, $3, $4, $5)
-            """,
-            entity_type,
-            entity_id,
-            action,
-            user_id,
-            json.dumps(changes, default=str) if changes else None
-        )
+    try:
+        pool = get_pool()
+        async with pool.acquire() as conn:
+            final_new = new_value if new_value is not None else changes
+            await conn.execute(
+                """
+                INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, old_value, new_value, ip_address, user_agent, created_at)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW())
+                """,
+                entity_type,
+                str(entity_id),
+                action,
+                user_id,
+                json.dumps(old_value, default=str) if old_value is not None else None,
+                json.dumps(final_new, default=str) if final_new is not None else None,
+                ip_address,
+                user_agent
+            )
+    except Exception as e:
+        logger.error(f"Failed to log audit event: {e}", exc_info=True)
+
+async def log_system_audit_event(
+    entity_type: str,
+    entity_id: str,
+    action: str,
+    details: Optional[Dict[str, Any]] = None
+):
+    """
+    Convenience method for recording system-driven audit actions.
+    """
+    await log_audit_event(
+        entity_type=entity_type,
+        entity_id=entity_id,
+        action=action,
+        user_id=None,
+        new_value=details
+    )
 
 async def get_audit_logs(
     limit: int = 50,
@@ -48,9 +80,27 @@ async def get_audit_logs(
                u.department as actor_department,
                u.job_title as actor_job_title,
                CASE
-                   WHEN al.entity_type = 'PurchaseRequest' THEN (SELECT product_name FROM tasks WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1)
-                   WHEN al.entity_type = 'User' THEN (SELECT full_name FROM users WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1)
-                   WHEN al.entity_type = 'Role' THEN (SELECT name FROM roles WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1)
+                   WHEN al.entity_type IN ('TravelEvent', 'Event', 'travel_events') THEN (
+                       SELECT title FROM travel_events WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1
+                   )
+                   WHEN al.entity_type IN ('TravelerStipend', 'Stipend', 'traveler_stipends') THEN (
+                       SELECT recipient_name FROM traveler_stipends WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1
+                   )
+                   WHEN al.entity_type IN ('TravelBudget', 'Budget', 'travel_budgets') THEN (
+                       SELECT te.title FROM travel_budgets tb
+                       JOIN travel_events te ON te.id = tb.event_id
+                       WHERE CAST(tb.id AS TEXT) = al.entity_id LIMIT 1
+                   )
+                   WHEN al.entity_type IN ('User', 'users') THEN (
+                       SELECT full_name FROM users WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1
+                   )
+                   WHEN al.entity_type IN ('Role', 'roles') THEN (
+                       SELECT name FROM roles WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1
+                   )
+                   WHEN al.entity_type IN ('SpecialCoverage', 'special_coverages') THEN (
+                       SELECT name FROM travel_special_coverages WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1
+                   )
+                   WHEN al.entity_type IN ('SYSTEM', 'System', 'system_config') THEN 'System Automated Engine'
                    ELSE NULL
                END as entity_title
         FROM audit_logs al
@@ -84,10 +134,15 @@ async def get_audit_logs(
             count_query += clause
 
         if user_id and user_id.upper() != "ALL":
-            args.append(user_id)
-            clause = f" AND CAST(al.actor_user_id AS TEXT) = ${len(args)}"
-            query += clause
-            count_query += clause
+            if user_id.upper() == "SYSTEM":
+                clause = " AND al.actor_user_id IS NULL"
+                query += clause
+                count_query += clause
+            else:
+                args.append(user_id)
+                clause = f" AND CAST(al.actor_user_id AS TEXT) = ${len(args)}"
+                query += clause
+                count_query += clause
 
         if date_from:
             args.append(date_from)
@@ -111,8 +166,11 @@ async def get_audit_logs(
                 OR al.entity_id ILIKE ${idx}
                 OR u.full_name ILIKE ${idx}
                 OR u.email ILIKE ${idx}
-                OR (al.entity_type = 'PurchaseRequest' AND EXISTS (
-                    SELECT 1 FROM tasks WHERE CAST(id AS TEXT) = al.entity_id AND product_name ILIKE ${idx}
+                OR (al.entity_type IN ('TravelEvent', 'Event', 'travel_events') AND EXISTS (
+                    SELECT 1 FROM travel_events WHERE CAST(id AS TEXT) = al.entity_id AND title ILIKE ${idx}
+                ))
+                OR (al.entity_type IN ('TravelerStipend', 'Stipend', 'traveler_stipends') AND EXISTS (
+                    SELECT 1 FROM traveler_stipends WHERE CAST(id AS TEXT) = al.entity_id AND (recipient_name ILIKE ${idx} OR recipient_email ILIKE ${idx})
                 ))
             )"""
             query += clause

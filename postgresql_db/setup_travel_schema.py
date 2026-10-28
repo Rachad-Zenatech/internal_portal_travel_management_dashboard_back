@@ -322,7 +322,31 @@ async def setup():
     pool = get_pool()
     async with pool.acquire() as conn:
         await conn.execute(CREATE_TABLES_SQL)
-        await conn.execute(SEED_DATA_SQL)
+        await conn.execute("""
+            ALTER TABLE travel_events
+            ADD COLUMN IF NOT EXISTS default_daily_stipend NUMERIC(10,2) DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS default_stipend_days INTEGER DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS stipend_approval_status VARCHAR(50) DEFAULT 'none',
+            ADD COLUMN IF NOT EXISTS stipend_tier VARCHAR(100) DEFAULT 'Tier 1 - High Cost Metro',
+            ADD COLUMN IF NOT EXISTS stipend_payment_method VARCHAR(100) DEFAULT 'direct_deposit',
+            ADD COLUMN IF NOT EXISTS navan_event_id VARCHAR(100),
+            ADD COLUMN IF NOT EXISTS is_group_event BOOLEAN DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS invited_count INTEGER,
+            ADD COLUMN IF NOT EXISTS booked_count INTEGER,
+            ADD COLUMN IF NOT EXISTS estimated_budget NUMERIC(12,2),
+            ADD COLUMN IF NOT EXISTS navan_raw JSONB;
+
+            ALTER TABLE traveler_stipends
+            ADD COLUMN IF NOT EXISTS is_custom_override BOOLEAN DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS approved_by VARCHAR(255) DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP WITH TIME ZONE DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS rejection_reason TEXT DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS pending_daily_rate NUMERIC(10,2) DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS pending_total_days INTEGER DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS pending_total_amount NUMERIC(10,2) DEFAULT NULL,
+            ADD COLUMN IF NOT EXISTS pending_notes TEXT DEFAULT NULL;
+        """)
+        # Dummy SEED_DATA_SQL removed: only real data from Navan is used.
         try:
             await conn.execute(NAVIGATION_SQL)
         except Exception as e:

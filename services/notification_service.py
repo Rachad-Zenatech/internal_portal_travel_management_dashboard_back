@@ -29,19 +29,25 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, false, now())
         RETURNING *
     """
-    row = await execute(
-        sql,
-        data.user_id,
-        data.type,
-        data.title,
-        data.message,
-        data.link_url,
-        data.entity_type,
-        data.entity_id,
-        data.sender_name,
-        data.sender_avatar,
-        json.dumps(data.attachments) if data.attachments is not None else None
-    )
+    # System-generated: the recipient is usually another user, so insert (and RETURNING) outside the caller's RLS identity
+    from services.auth_service import current_user_id_ctx
+    ctx_token = current_user_id_ctx.set(None)
+    try:
+        row = await execute(
+            sql,
+            data.user_id,
+            data.type,
+            data.title,
+            data.message,
+            data.link_url,
+            data.entity_type,
+            data.entity_id,
+            data.sender_name,
+            data.sender_avatar,
+            json.dumps(data.attachments) if data.attachments is not None else None
+        )
+    finally:
+        current_user_id_ctx.reset(ctx_token)
     if not row:
         raise Exception("Failed to create notification")
 

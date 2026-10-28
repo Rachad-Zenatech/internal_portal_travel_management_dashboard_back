@@ -143,7 +143,8 @@ async def get_all_events() -> List[Dict[str, Any]]:
             SELECT e.*,
                    COALESCE(att.cnt, 0) AS attendees_count,
                    COALESCE(bg.total_allocated, 0) AS total_budget_allocated,
-                   COALESCE(bg.total_spent, 0) AS total_budget_spent
+                   COALESCE(nb.active_spend, bg.total_spent, 0) AS total_budget_spent,
+                   COALESCE(nb.active_spend, bg.total_spent, 0) AS total_spend
             FROM travel_events e
             LEFT JOIN (
                 SELECT event_id, count(*) AS cnt FROM event_attendees GROUP BY event_id
@@ -152,6 +153,10 @@ async def get_all_events() -> List[Dict[str, Any]]:
                 SELECT event_id, SUM(total_allocated) AS total_allocated, SUM(total_spent) AS total_spent
                 FROM travel_budgets GROUP BY event_id
             ) bg ON bg.event_id = e.id
+            LEFT JOIN (
+                SELECT event_id, SUM(usd_grand_total) FILTER (WHERE booking_status IN ('CONFIRMED', 'TICKETED')) as active_spend
+                FROM navan_bookings GROUP BY event_id
+            ) nb ON nb.event_id = e.id
             ORDER BY e.start_date ASC
         """)
         return _format_rows(rows)
@@ -163,7 +168,8 @@ async def get_event_detail(event_id: UUID) -> Optional[Dict[str, Any]]:
             SELECT e.*,
                    COALESCE(att.cnt, 0) AS attendees_count,
                    COALESCE(bg.total_allocated, 0) AS total_budget_allocated,
-                   COALESCE(bg.total_spent, 0) AS total_budget_spent
+                   COALESCE(nb.active_spend, bg.total_spent, 0) AS total_budget_spent,
+                   COALESCE(nb.active_spend, bg.total_spent, 0) AS total_spend
             FROM travel_events e
             LEFT JOIN (
                 SELECT event_id, count(*) AS cnt FROM event_attendees GROUP BY event_id
@@ -172,6 +178,10 @@ async def get_event_detail(event_id: UUID) -> Optional[Dict[str, Any]]:
                 SELECT event_id, SUM(total_allocated) AS total_allocated, SUM(total_spent) AS total_spent
                 FROM travel_budgets GROUP BY event_id
             ) bg ON bg.event_id = e.id
+            LEFT JOIN (
+                SELECT event_id, SUM(usd_grand_total) FILTER (WHERE booking_status IN ('CONFIRMED', 'TICKETED')) as active_spend
+                FROM navan_bookings GROUP BY event_id
+            ) nb ON nb.event_id = e.id
             WHERE e.id = $1
         """, event_id)
         if not event_row:

@@ -190,6 +190,24 @@ async def setup():
             );
             CREATE INDEX IF NOT EXISTS idx_audit_logs_actor ON audit_logs(actor_user_id);
             CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_audit_logs_entity ON audit_logs(entity_type, entity_id);
+
+            -- System Logs (Diagnostic, service events, automated jobs, and system runtime tracking)
+            CREATE TABLE IF NOT EXISTS system_logs (
+                id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+                level VARCHAR(20) NOT NULL DEFAULT 'INFO',
+                source VARCHAR(100) NOT NULL DEFAULT 'SYSTEM',
+                message TEXT NOT NULL,
+                details JSONB,
+                actor_user_id UUID REFERENCES users(id) ON DELETE SET NULL,
+                ip_address INET,
+                user_agent TEXT,
+                created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+            );
+            CREATE INDEX IF NOT EXISTS idx_system_logs_created_at ON system_logs(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_system_logs_level ON system_logs(level);
+            CREATE INDEX IF NOT EXISTS idx_system_logs_source ON system_logs(source);
+            CREATE INDEX IF NOT EXISTS idx_system_logs_actor ON system_logs(actor_user_id);
 
             -- Login Activity Logs
             CREATE TABLE IF NOT EXISTS login_activity_logs (

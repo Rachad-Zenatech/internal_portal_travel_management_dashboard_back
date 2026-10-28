@@ -3,9 +3,16 @@ import json
 import asyncio
 import logging
 from typing import Any, Optional, List, Dict, AsyncGenerator
+from dotenv import load_dotenv
+
+# Ensure environment variables are loaded immediately from .env
+_env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+load_dotenv(_env_path)
+load_dotenv()
+
 import httpx
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 
 logger = logging.getLogger(__name__)
 
@@ -209,23 +216,53 @@ async def stream_with_llama4(
         "model": "llama4:latest",
         "messages": messages,
         "stream": True,
-        "options": {"temperature": 0.2, "num_predict": 2048},
+        "options": {"temperature": 0.2, "num_predict": 1024, "num_ctx": 1024},
     }
 
     logger.info("Streaming with Ollama fallback model: llama4:latest")
-    async with httpx.AsyncClient(timeout=180.0) as http_client:
-        async with http_client.stream("POST", url, json=payload) as response:
-            response.raise_for_status()
-            async for line in response.aiter_lines():
-                if not line:
-                    continue
-                try:
-                    chunk_json = json.loads(line)
-                    delta = chunk_json.get("message", {}).get("content", "")
-                    if delta:
-                        yield delta
-                except Exception:
-                    continue
+    got_any = False
+    try:
+        async with httpx.AsyncClient(timeout=30.0) as http_client:
+            async with http_client.stream("POST", url, json=payload) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line:
+                        continue
+                    try:
+                        chunk_json = json.loads(line)
+                        delta = chunk_json.get("message", {}).get("content", "")
+                        if delta:
+                            got_any = True
+                            yield delta
+                    except Exception:
+                        continue
+    except Exception as e:
+        logger.warning(f"Ollama llama4:latest stream failed or timed out: {e}. Falling back to zena-travel-agent.")
+
+    if not got_any:
+        # Fallback to local zena-travel-agent
+        try:
+            payload_fallback = {
+                "model": "zena-travel-agent",
+                "messages": messages,
+                "stream": True,
+                "options": {"temperature": 0.2, "num_predict": 1024, "num_ctx": 4096},
+            }
+            async with httpx.AsyncClient(timeout=60.0) as http_client:
+                async with http_client.stream("POST", url, json=payload_fallback) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        if not line:
+                            continue
+                        try:
+                            chunk_json = json.loads(line)
+                            delta = chunk_json.get("message", {}).get("content", "")
+                            if delta:
+                                yield delta
+                        except Exception:
+                            continue
+        except Exception as e2:
+            logger.error(f"Secondary fallback to zena-travel-agent also failed: {e2}")
 
 
 async def generate_content_with_fallback(
@@ -294,3 +331,73 @@ async def generate_content_with_fallback(
         if last_exception:
             raise last_exception
         raise ollama_err
+
+
+def get_gemini_client() -> Optional[genai.Client]:
+    """Returns an authenticated Gemini Client instance if GEMINI_API_KEY is configured."""
+    api_key = os.getenv("GEMINI_API_KEY")
+    if not api_key:
+        return None
+    try:
+        return genai.Client(api_key=api_key)
+    except Exception as e:
+        logger.warning(f"Failed to initialize Google GenAI Client: {e}")
+        return None
+
+
+async def stream_chat_with_gemini_fallback(
+    client: Optional[genai.Client],
+    contents: Any,
+    system_instruction: Optional[str] = None,
+) -> AsyncGenerator[str, None]:
+    """
+    Streams chat response with Google Gemini models.
+    Attempts models in priority order from GEMINI_AVAILABLE_MODELS.
+    If quota is exhausted or an error occurs, falls back smoothly to Ollama 'llama4:latest'.
+    """
+    models = get_gemini_fallback_models()
+    active_client = client or get_gemini_client()
+
+    gemini_succeeded = False
+    if active_client:
+        for model_name in models:
+            logger.info(f"Attempting Gemini streaming with model: {model_name}")
+            try:
+                config = types.GenerateContentConfig(
+                    system_instruction=system_instruction
+                ) if system_instruction else None
+
+                if hasattr(active_client, "aio") and hasattr(active_client.aio, "models"):
+                    response_stream = await active_client.aio.models.generate_content_stream(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                    any_chunk = False
+                    async for chunk in response_stream:
+                        txt = getattr(chunk, "text", "") or ""
+                        if txt:
+                            any_chunk = True
+                            gemini_succeeded = True
+                            yield txt
+                    if any_chunk:
+                        return
+                else:
+                    response = await asyncio.to_thread(
+                        active_client.models.generate_content,
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                    if response and response.text:
+                        gemini_succeeded = True
+                        yield response.text
+                        return
+            except Exception as e:
+                logger.warning(f"Gemini streaming model {model_name} failed: {e}. Trying next model or fallback.")
+                continue
+
+    if not gemini_succeeded:
+        logger.warning("All Gemini streaming models exhausted or unavailable. Falling back to Ollama 'llama4:latest'.")
+        async for chunk in stream_with_llama4(contents=contents, system_instruction=system_instruction):
+            yield chunk

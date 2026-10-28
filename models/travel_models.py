@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import List, Optional
+from typing import List, Optional, Union
 from uuid import UUID
 from pydantic import BaseModel, Field
 
@@ -53,6 +53,12 @@ class TravelEventOut(TravelEventBase):
     attendees_count: int = 0
     total_budget_allocated: float = 0.0
     total_budget_spent: float = 0.0
+    total_spend: Optional[float] = 0.0
+    navan_event_id: Optional[str] = None
+    invited_count: Optional[int] = 0
+    booked_count: Optional[int] = 0
+    estimated_budget: Optional[float] = 0.0
+    is_group_event: Optional[bool] = True
     created_at: datetime
     updated_at: datetime
 
@@ -120,9 +126,17 @@ class TravelerStipendBase(BaseModel):
     currency: str = "USD"
     destination_tier: str = "Tier 1 - High Cost Metro"
     payment_method: str = "direct_deposit"  # direct_deposit, corporate_card, cash_advance
-    status: str = "approved"  # pending, approved, disbursed, settled
+    status: str = "approved"  # pending_approval, approved, disbursed, rejected
     disbursed_at: Optional[datetime] = None
     notes: Optional[str] = None
+    is_custom_override: bool = False
+    approved_by: Optional[str] = None
+    approved_at: Optional[datetime] = None
+    rejection_reason: Optional[str] = None
+    pending_daily_rate: Optional[float] = None
+    pending_total_days: Optional[int] = None
+    pending_total_amount: Optional[float] = None
+    pending_notes: Optional[str] = None
 
 
 class TravelerStipendCreate(TravelerStipendBase):
@@ -134,6 +148,36 @@ class TravelerStipendOut(TravelerStipendBase):
     event_title: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+
+
+class GlobalStipendSetupRequest(BaseModel):
+    daily_rate: float
+    total_days: int
+    currency: str = "USD"
+    destination_tier: str = "Tier 1 - High Cost Metro"
+    payment_method: str = "direct_deposit"
+    notes: Optional[str] = None
+    apply_to_custom_overrides: bool = False
+
+
+class CustomStipendChangeRequest(BaseModel):
+    event_id: UUID
+    attendee_id: Optional[UUID] = None
+    recipient_name: str
+    recipient_email: str
+    daily_rate: float
+    total_days: int
+    total_amount: float
+    currency: str = "USD"
+    destination_tier: str = "Tier 1 - High Cost Metro"
+    payment_method: str = "direct_deposit"
+    notes: Optional[str] = None
+
+
+class StipendApprovalActionRequest(BaseModel):
+    action: str = "approve"  # approve or reject
+    reason: Optional[str] = None
+    approved_by: Optional[str] = "Admin"
 
 
 # ---------------------------------------------------------------------------
@@ -300,7 +344,7 @@ class TravelBookingBase(BaseModel):
     seat_assignment: Optional[str] = "1B (Business)"
     total_cost: float = 0.0
     currency: str = "USD"
-    booking_source: str = "air_canada_scraper"  # air_canada_scraper, ai_assistant, central_travel_dept
+    booking_source: str = "air_canada_scraper"  # air_canada_scraper, ai_assistant, central_travel_dept, navan
     status: str = "confirmed"  # confirmed, ticketed, in_flight, completed, cancelled
     sync_status: str = "synced_live"  # synced_live, scraper_queued, manual
     has_schedule_conflict: bool = False
@@ -310,6 +354,37 @@ class TravelBookingBase(BaseModel):
     requires_drone_luggage: bool = False
     pelican_case_tag: Optional[str] = None
     raw_scraped_data: Optional[dict] = None
+
+    # Navan Open API Standard Aligned Fields
+    booking_id: Optional[str] = None
+    booking_status: Optional[str] = "CONFIRMED"
+    employee_id: Optional[str] = None
+    rental_company_name: Optional[str] = None
+    rental_company_logo_url: Optional[str] = None
+    vehicle_name: Optional[str] = None
+    car_description: Optional[str] = None
+    car_image_url: Optional[str] = None
+    pickup_time: Optional[datetime] = None
+    drop_off_time: Optional[datetime] = None
+    departure_address: Optional[str] = None
+    arrival_address: Optional[str] = None
+    passengers: Optional[int] = None
+    bags: Optional[int] = None
+    mileage: Optional[str] = None
+    standard_fare: Optional[float] = 0.0
+    offered_fare: Optional[float] = 0.0
+    base_fare: Optional[float] = 0.0
+    fare_tax: Optional[float] = 0.0
+    flight_number: Optional[str] = None
+    airline_code: Optional[str] = None
+    confirmation_number: Optional[str] = None
+    cabin_class: Optional[str] = None
+    departure_airport_code: Optional[str] = None
+    arrival_airport_code: Optional[str] = None
+    hotel_telephone: Optional[str] = None
+    hotel_address: Optional[str] = None
+    hotel_room_name: Optional[str] = None
+    hotel_city_name: Optional[str] = None
 
 
 class TravelBookingCreate(TravelBookingBase):
@@ -343,6 +418,7 @@ class AiPlannerChatRequest(BaseModel):
     start_date: Optional[str] = None
     end_date: Optional[str] = None
     budget_cap: Optional[float] = 5000.0
+    model: Optional[str] = "zena-travel-agent"
 
 
 class AiAutoBookRequest(BaseModel):
@@ -354,12 +430,12 @@ class AiAutoBookRequest(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# 10. Vehicle Library & Seating Capacity Models
+# 10. Vehicle Library & Navan Standard Car Models
 # ---------------------------------------------------------------------------
 class TravelVehicleBase(BaseModel):
     vehicle_name: str
-    make: str
-    model: str
+    make: str = "General"
+    model: str = "Passenger Vehicle"
     year: int = 2026
     rental_agency: str = "Hertz"
     vehicle_class: str = "Luxury Full-Size SUV"
@@ -386,6 +462,43 @@ class TravelVehicleBase(BaseModel):
     departure_updated_at: Optional[datetime] = None
     departure_updated_by: Optional[str] = None
 
+    # Strict Navan Open API Standard Fields (aligned with Car schema)
+    rental_company_name: Optional[str] = None
+    rental_company_logo_url: Optional[str] = None
+    car_description: Optional[str] = None
+    car_image_url: Optional[str] = None
+    pickup_time: Optional[datetime] = None
+    drop_off_time: Optional[datetime] = None
+    departure_address: Optional[str] = None
+    arrival_address: Optional[str] = None
+    automatic: Optional[bool] = True
+    passengers: Optional[int] = 5
+    bags: Optional[int] = 4
+    mileage: Optional[str] = "Unlimited"
+    confirmation_number: Optional[str] = None
+    amount: Optional[float] = 0.00
+    currency: Optional[str] = "USD"
+    service_fee: Optional[float] = 0.00
+    booking_id: Optional[str] = None
+    booking_status: Optional[str] = "CONFIRMED"
+    employee_id: Optional[str] = None
+    traveler_name: Optional[str] = None
+    traveler_email: Optional[str] = None
+    raw_navan_data: Optional[dict] = None
+    navan_url: Optional[str] = None
+    navan_pickup_url: Optional[str] = None
+    navan_dropoff_url: Optional[str] = None
+    navan_printable_url: Optional[str] = None
+    passenger_description: Optional[str] = None
+    bag_description: Optional[str] = None
+
+
+class VehicleScrapeRequest(BaseModel):
+    url: str
+    vehicle_id: Optional[UUID] = None
+    vendor: Optional[str] = None
+    raw_html: Optional[str] = None
+
 
 class TravelVehicleCreate(TravelVehicleBase):
     pass
@@ -397,6 +510,101 @@ class TravelVehicleOut(TravelVehicleBase):
     available_seats_count: int = 7
     created_at: datetime
     updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Navan Open API Standardized Schemas (Direct OpenAPI Contract Mapping)
+# ---------------------------------------------------------------------------
+class NavanCarBooking(BaseModel):
+    bookingId: str
+    bookingStatus: str = "CONFIRMED"
+    employeeId: str
+    amount: float
+    currency: str = "USD"
+    serviceFee: float = 0.0
+    cancelable: bool = False
+    personal: bool = False
+    confirmationNumber: Optional[str] = None
+    rentalCompanyName: str
+    rentalCompanyLogoUrl: Optional[str] = None
+    vehicleName: str
+    carDescription: str
+    pickupTime: Optional[str] = None
+    dropOffTime: Optional[str] = None
+    departureAddress: Optional[str] = None
+    arrivalAddress: Optional[str] = None
+    automatic: bool = True
+    passengers: int = 5
+    bags: int = 4
+    mileage: str = "Unlimited"
+    carImageUrl: Optional[str] = None
+    saving: float = 0.0
+
+
+class NavanFlightBooking(BaseModel):
+    bookingId: str
+    bookingStatus: str = "CONFIRMED"
+    employeeId: str
+    amount: float
+    currency: str = "USD"
+    serviceFee: float = 0.0
+    flightNumber: Optional[str] = None
+    airlineCode: Optional[str] = None
+    confirmationNumber: Optional[str] = None
+    cabinClass: str = "Economy"
+    departureTime: Optional[str] = None
+    arrivalTime: Optional[str] = None
+    departureAirportCode: Optional[str] = None
+    arrivalAirportCode: Optional[str] = None
+    standardFare: Optional[float] = None
+    offeredFare: Optional[float] = None
+    baseFare: Optional[float] = None
+    fareTax: Optional[float] = None
+
+
+class NavanHotelBooking(BaseModel):
+    bookingId: str
+    bookingStatus: str = "CONFIRMED"
+    employeeId: str
+    amount: float
+    currency: str = "USD"
+    serviceFee: float = 0.0
+    hotelName: str
+    hotelNameEn: Optional[str] = None
+    address: Optional[str] = None
+    telephone: Optional[str] = None
+    confirmationNumber: Optional[str] = None
+    startTime: Optional[str] = None
+    endTime: Optional[str] = None
+    roomName: Optional[str] = None
+    cityName: Optional[str] = None
+    standardFare: Optional[float] = None
+    offeredFare: Optional[float] = None
+    baseFare: Optional[float] = None
+    fareTax: Optional[float] = None
+
+
+class NavanUserSync(BaseModel):
+    id: Optional[str] = None
+    userName: str
+    firstName: Optional[str] = None
+    lastName: Optional[str] = None
+    fullName: Optional[str] = None
+    employeeId: Optional[str] = None
+    department: Optional[str] = None
+    costCentre: Optional[str] = None
+    region: Optional[str] = None
+    subsidiary: Optional[str] = None
+    approverName: Optional[str] = None
+    approverEmail: Optional[str] = None
+    managerName: Optional[str] = None
+    managerEmail: Optional[str] = None
+    policyLevel: Optional[str] = "DEFAULT"
+    policyName: Optional[str] = None
+    phoneNumber: Optional[str] = None
+    vip: bool = False
+    active: bool = True
+
 
 
 class VehicleSeatAssignmentRequest(BaseModel):
@@ -432,6 +640,12 @@ class VehicleLookupRequest(BaseModel):
     model: Optional[str] = None
     year: Optional[int] = 2026
     vin: Optional[str] = None
+
+
+class VehicleScrapeRequest(BaseModel):
+    url: str
+    vehicle_id: Optional[str] = None
+    vendor: Optional[str] = "National"
 
 
 # ---------------------------------------------------------------------------
@@ -475,7 +689,7 @@ class ReceiptLineItem(BaseModel):
 
 
 class TravelReceiptBase(BaseModel):
-    event_id: Optional[UUID] = None
+    event_id: Optional[Union[UUID, str]] = None
     user_email: str
     user_name: str
     merchant_name: str
