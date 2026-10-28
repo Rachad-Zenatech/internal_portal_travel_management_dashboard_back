@@ -1043,6 +1043,7 @@ async def get_group_events(
     if trip_uuid and str(trip_uuid).strip():
         bookings_res = await navan.fetch_bookings(
             trip_uuid=str(trip_uuid).strip(),
+            size=100,
             fetch_all_pages=True,
             include_transactions=include_transactions,
         )
@@ -1056,6 +1057,7 @@ async def get_group_events(
         bookings_res = await navan.fetch_bookings(
             created_from=c_from_sec,
             created_to=c_to_sec,
+            size=100,
             fetch_all_pages=True,
             include_transactions=include_transactions,
         )

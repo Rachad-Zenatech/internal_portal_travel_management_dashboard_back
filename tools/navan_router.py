@@ -255,6 +255,24 @@ async def get_navan_events(
     """
     try:
         events = await fetch_all(query, *params)
+
+        # Fetch all attendee rosters in one query instead of one per event
+        rosters: Dict[Any, List[Dict[str, Any]]] = {}
+        if events:
+            attendees = await fetch_all("""
+                SELECT event_id, id, attendee_name, attendee_email, role_in_event, attendance_status,
+                       flight_details, lodging_details, stipend_amount, notes
+                FROM event_attendees
+                WHERE event_id = ANY($1::uuid[])
+                ORDER BY attendee_name ASC
+            """, [ev["id"] for ev in events])
+            for a in attendees:
+                ad = dict(a)
+                event_id = ad.pop("event_id")
+                ad["id"] = str(ad["id"])
+                ad["stipend_amount"] = float(ad["stipend_amount"] or 0.0)
+                rosters.setdefault(event_id, []).append(ad)
+
         results = []
         for ev in events:
             ev_dict = dict(ev)
@@ -263,24 +281,7 @@ async def get_navan_events(
             ev_dict["end_date"] = ev_dict["end_date"].isoformat() if ev_dict.get("end_date") else None
             ev_dict["total_spent"] = float(ev_dict.get("total_spent") or 0.0)
             ev_dict["total_budget"] = float(ev_dict.get("total_budget") or 0.0)
-            
-            # Fetch attendee roster for this event
-            attendees = await fetch_all("""
-                SELECT id, attendee_name, attendee_email, role_in_event, attendance_status,
-                       flight_details, lodging_details, stipend_amount, notes
-                FROM event_attendees
-                WHERE event_id = $1
-                ORDER BY attendee_name ASC
-            """, ev["id"])
-            
-            att_list = []
-            for a in attendees:
-                ad = dict(a)
-                ad["id"] = str(ad["id"])
-                ad["stipend_amount"] = float(ad["stipend_amount"] or 0.0)
-                att_list.append(ad)
-                
-            ev_dict["roster"] = att_list
+            ev_dict["roster"] = rosters.get(ev["id"], [])
             results.append(ev_dict)
 
         return {

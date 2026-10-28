@@ -98,7 +98,7 @@ async def get_audit_logs(
                        SELECT name FROM roles WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1
                    )
                    WHEN al.entity_type IN ('SpecialCoverage', 'special_coverages') THEN (
-                       SELECT name FROM travel_special_coverages WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1
+                       SELECT policy_title FROM travel_special_coverages WHERE CAST(id AS TEXT) = al.entity_id LIMIT 1
                    )
                    WHEN al.entity_type IN ('SYSTEM', 'System', 'system_config') THEN 'System Automated Engine'
                    ELSE NULL

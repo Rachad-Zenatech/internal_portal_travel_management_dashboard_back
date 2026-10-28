@@ -87,6 +87,10 @@ def configure_logging() -> None:
         child.handlers.clear()
         child.propagate = True
 
+    # httpcore DEBUG dumps raw response headers, including third-party session cookies.
+    for name in ("httpcore", "httpcore2", "hpack"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+
 
 def log_background_task_result(task: asyncio.Task[Any], task_name: str) -> None:
     """Log a task that exits unexpectedly instead of losing its exception."""

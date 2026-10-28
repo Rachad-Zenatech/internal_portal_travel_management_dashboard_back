@@ -67,8 +67,3 @@ async def report_client_performance(
     )
     return {"accepted": True}
 
-@router.get('/observability/usage/tokens', status_code=status.HTTP_200_OK)
-async def get_token_usage():
-    from services.usage_service import get_token_usage_stats
-    return get_token_usage_stats()
-
