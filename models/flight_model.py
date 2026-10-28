@@ -54,6 +54,8 @@ class FlightSearchResultItem(BaseModel):
     option_id: str
     trip_type: str # "one_way" or "round_trip"
     price: float
+    departure_price: Optional[float] = None
+    return_price: Optional[float] = None
     currency: str = "CAD"
     airline_name: str
     flight_numbers: str

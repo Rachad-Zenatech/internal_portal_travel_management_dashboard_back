@@ -1,5 +1,5 @@
 import json
-from typing import Optional, List
+from typing import Optional, List, Any
 from uuid import UUID
 from postgresql_db.database import get_pool, fetch_all, fetch_one
 from services.cache_service import config_cache, emit_cache_invalidation
@@ -9,7 +9,7 @@ from models.rbac_model import (
 )
 
 # Utility for audit logging
-async def log_audit(conn, actor_id: UUID, action: str, entity_type: str, entity_id: UUID, old_value: dict = None, new_value: dict = None, ip: str = None, ua: str = None):
+async def log_audit(conn, actor_id: Optional[UUID] = None, action: str = "", entity_type: str = "", entity_id: Any = None, old_value: dict = None, new_value: dict = None, ip: str = None, ua: str = None):
     sql = """
         INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, old_value, new_value, ip_address, user_agent, created_at)
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
@@ -23,7 +23,7 @@ async def log_audit(conn, actor_id: UUID, action: str, entity_type: str, entity_
 # --- AUDIT LOGS ---
 async def get_audit_logs():
     sql = """
-        SELECT a.*, u.full_name as actor_name, u.email as actor_email
+        SELECT a.*, COALESCE(u.full_name, 'System') as actor_name, u.email as actor_email
         FROM audit_logs a
         LEFT JOIN users u ON a.actor_user_id = u.id
         ORDER BY a.created_at DESC
@@ -34,10 +34,17 @@ async def get_audit_logs():
     result = []
     for r in rows:
         d = dict(r)
+        d['actor_name'] = d.get('actor_name') or 'System'
         if isinstance(d.get('old_value'), str):
-            d['old_value'] = json.loads(d['old_value'])
+            try:
+                d['old_value'] = json.loads(d['old_value'])
+            except Exception:
+                pass
         if isinstance(d.get('new_value'), str):
-            d['new_value'] = json.loads(d['new_value'])
+            try:
+                d['new_value'] = json.loads(d['new_value'])
+            except Exception:
+                pass
         for key in ("old_value", "new_value"):
             if isinstance(d.get(key), dict):
                 d[key].pop("password", None)

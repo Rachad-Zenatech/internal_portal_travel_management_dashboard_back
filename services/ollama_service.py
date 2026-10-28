@@ -595,9 +595,10 @@ class OllamaService:
         live_flights: List[Dict[str, Any]],
         executive_profile: Optional[Dict[str, Any]] = None,
         conflict_note: str = "",
+        model: Optional[str] = None,
     ) -> Tuple[str, str]:
         """
-        Generates a natural executive travel assistant response using zena-travel-agent.
+        Generates a natural executive travel assistant response using selected model or zena-travel-agent.
         Returns (reply_text, thinking_text).
         """
         system_prompt, messages = self.build_travel_agent_prompt(
@@ -608,7 +609,7 @@ class OllamaService:
             messages=messages,
             system_prompt=system_prompt,
             options={"temperature": 0.2, "num_predict": 1024},
-            model=get_ollama_model("flight_explorer"),
+            model=model or get_ollama_model("flight_explorer"),
         )
 
         exec_name = executive_profile.get("name", "the traveler") if executive_profile else (travel_intent.get("traveler_name") or "Executive Traveler")

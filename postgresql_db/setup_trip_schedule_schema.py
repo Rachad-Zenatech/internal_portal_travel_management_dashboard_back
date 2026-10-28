@@ -144,8 +144,7 @@ async def setup_trip_schedule_schema():
     async with pool.acquire() as conn:
         logger.info("Creating event_schedule_items table...")
         await conn.execute(UPGRADE_SQL)
-        logger.info("Seeding initial schedule items and meeting spots...")
-        await conn.execute(SEED_DATA_SQL)
+        # SEED_DATA_SQL removed: schedule items must come strictly from genuine Navan event schedules
         logger.info("Trip Schedule and Meeting Spots schema initialized successfully!")
 
 

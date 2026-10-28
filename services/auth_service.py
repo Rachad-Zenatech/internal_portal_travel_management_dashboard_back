@@ -23,6 +23,7 @@ AUTH_COOKIE_NAME = os.getenv("AUTH_COOKIE_NAME", "access_token")
 AUTH_COOKIE_MAX_AGE = max(300, int(os.getenv("AUTH_TOKEN_TTL_SECONDS", "7200")))
 
 current_user_id_ctx = contextvars.ContextVar("current_user_id", default=None)
+current_user_is_super_admin_ctx = contextvars.ContextVar("current_user_is_super_admin", default=False)
 
 _user_auth_cache = {}
 _last_activity_update = {}
@@ -601,6 +602,7 @@ async def get_current_user_id_dependency(
         asyncio.create_task(_update_last_activity_async(user_id))
 
     current_user_id_ctx.set(user_id)
+    current_user_is_super_admin_ctx.set(bool(user.get("is_super_admin")))
     return user_id
 
 def requireNavigationAccess(navigationCode: str, actionCode: str = 'VIEW'):

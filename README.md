@@ -118,6 +118,12 @@ internal_portal_travel_management_backend/
 | `GET` | `/api/notifications/stream` | Real-time SSE event stream | Yes |
 | `GET` | `/api/logs` | Query audit log trail and system events | `LOGS:VIEW` |
 | `POST` | `/mcp` | FastMCP tool execution endpoint | Authenticated |
+| `GET` | `/api/navan/status` | Navan OAuth2 & connection health | Authenticated |
+| `GET` | `/api/navan/bookings/live` | Live Navan bookings query (int64 seconds) | Authenticated |
+| `GET` | `/api/navan/group-events` | Reconstructed group events accordion | Authenticated |
+| `POST` | `/api/navan/sync` | Sync Navan bookings & expenses to database | Authenticated |
+
+> Detailed documentation on Navan OAuth 2.0, date format requirements (int64 seconds), pagination, and troubleshooting is available in [docs/NAVAN_INTEGRATION.md](docs/NAVAN_INTEGRATION.md).
 
 ---
 

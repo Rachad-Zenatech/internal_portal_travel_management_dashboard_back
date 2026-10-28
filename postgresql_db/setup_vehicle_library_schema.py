@@ -73,7 +73,7 @@ BEGIN
             'Hertz (President''s Circle)', 'Executive Luxury SUV', 'NV-VIP-01', 'HZ-ESC-90812',
             7, 5, v_event_id, 'Vanessa (Executive Assistant)',
             '[
-                {"row": 1, "seats": [{"position": "1A (Driver)", "occupant": "Professional Chauffeur", "type": "driver"}, {"position": "1B (Front)", "occupant": "Vanessa (EA)", "type": "staff"}]},
+                {"row": 1, "seats": [{"position": "1A (Driver)", "occupant": "Professional Chauffeur", "type": "driver"}, {"position": "1B (Front)", "occupant": "Available", "type": "available"}]},
                 {"row": 2, "seats": [{"position": "2A (Captain VIP)", "occupant": "CEO (Michael Vance)", "type": "vip"}, {"position": "2B (Captain VIP)", "occupant": "Sajjad (VP Eng)", "type": "vip"}]},
                 {"row": 3, "seats": [{"position": "3A", "occupant": "Executive Briefcase Storage", "type": "cargo"}, {"position": "3B", "occupant": "Empty", "type": "available"}, {"position": "3C", "occupant": "Empty", "type": "available"}]}
             ]',
@@ -152,7 +152,7 @@ BEGIN
             'Avis (Chairman''s Club)', 'Executive Luxury SUV', 'NV-NAV-07', 'AV-NAV-6022',
             7, 5, v_event_id, 'Chauffeur Service',
             '[
-                {"row": 1, "seats": [{"position": "1A (Driver)", "occupant": "Chauffeur", "type": "driver"}, {"position": "1B (Front)", "occupant": "Security Detail", "type": "staff"}]},
+                {"row": 1, "seats": [{"position": "1A (Driver)", "occupant": "Chauffeur", "type": "driver"}, {"position": "1B (Front)", "occupant": "Available", "type": "available"}]},
                 {"row": 2, "seats": [{"position": "2A (Captain VIP)", "occupant": "Board Director 1", "type": "vip"}, {"position": "2B (Captain VIP)", "occupant": "Board Director 2", "type": "vip"}]},
                 {"row": 3, "seats": [{"position": "3A", "occupant": "Empty", "type": "available"}, {"position": "3B", "occupant": "Empty", "type": "available"}, {"position": "3C", "occupant": "Empty", "type": "available"}]}
             ]',
@@ -477,12 +477,14 @@ async def seed_vehicle_catalog_specs(conn):
 
 
 async def setup_vehicle_library_schema():
-    logger.info("Initializing Vehicle Library Schema on PostgreSQL...")
-    await create_pool()
-    pool = get_pool()
+    try:
+        pool = get_pool()
+    except Exception:
+        await create_pool()
+        pool = get_pool()
     async with pool.acquire() as conn:
         await conn.execute(UPGRADE_SQL)
-        await conn.execute(SEED_DATA_SQL)
+        # SEED_DATA_SQL removed: vehicle records must strictly come from actual Navan car bookings
         await seed_vehicle_catalog_specs(conn)
     logger.info("Vehicle Library Schema initialized and seeded successfully!")
 

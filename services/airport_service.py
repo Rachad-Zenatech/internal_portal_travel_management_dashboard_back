@@ -165,3 +165,43 @@ def get_airport_by_code(code: str) -> Dict[str, str]:
         "country": "Unknown",
         "tz": "UTC",
     }
+
+
+def clean_car_location(addr: Optional[str], code: Optional[str], fallback_loc: Optional[str]) -> str:
+    """
+    Cleans and standardizes raw Navan car pickup/dropoff locations.
+    Transforms raw GDS airport codes like 'PHX-PHOENIX' into 'Phoenix Sky Harbor International Airport (PHX)',
+    and off-airport facility locations like 'APOPKA-2184 E SEMORAN BLVD' into '2184 E Semoran Blvd, Apopka, United States'.
+    """
+    addr_str = (addr or "").strip()
+    code_str = (code or "").strip().upper()
+    fallback = (fallback_loc or "").strip()
+
+    airport_code = code_str if code_str in _RAW_AIRPORTS else None
+
+    sub_addr = addr_str
+    if "-" in addr_str:
+        p_split = addr_str.split("-", 1)
+        prefix = p_split[0].strip().upper()
+        sub_addr = p_split[1].strip()
+        if not airport_code and prefix in _RAW_AIRPORTS:
+            airport_code = prefix
+
+    if airport_code and airport_code in _RAW_AIRPORTS:
+        ap = _RAW_AIRPORTS[airport_code]
+        ap_name = ap.get("name") or f"{airport_code} Airport"
+        has_digits = any(c.isdigit() for c in sub_addr)
+        if not has_digits:
+            return f"{ap_name} ({airport_code})"
+        else:
+            return f"{sub_addr.title()}, {fallback}" if fallback else sub_addr.title()
+
+    if sub_addr:
+        has_digits = any(c.isdigit() for c in sub_addr)
+        if has_digits:
+            return f"{sub_addr.title()}, {fallback}" if fallback else sub_addr.title()
+        if fallback and sub_addr.lower() not in fallback.lower():
+            return f"{sub_addr.title()} ({fallback})"
+        return fallback or sub_addr.title()
+
+    return fallback or code_str or addr_str

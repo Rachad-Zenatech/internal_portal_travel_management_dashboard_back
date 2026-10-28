@@ -411,7 +411,7 @@ async def setup_executive_and_ai_schema():
     pool = get_pool()
     async with pool.acquire() as conn:
         await conn.execute(UPGRADE_SQL)
-        await conn.execute(SEED_DATA_SQL)
+        # Dummy SEED_DATA_SQL removed: only real data from Navan is used.
         await sync_executives_from_database(conn)
     logger.info("Executive, AI Travel Planner & Scraper schema initialized successfully!")
 

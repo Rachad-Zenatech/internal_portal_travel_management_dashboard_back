@@ -5,6 +5,11 @@ import os
 import re
 import sys
 import time
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+load_dotenv()
+
 from collections import defaultdict
 from contextlib import asynccontextmanager
 from functools import partial
@@ -45,6 +50,7 @@ from tools.log_router import router as log_router
 from tools.graph_router import router as graph_router
 from tools.travel_router import router as travel_router
 from tools.flight_router import router as flight_router
+from tools.navan_router import router as navan_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, ask_gemini, ask_gemini_stream, sync_mcp_tools_to_vector_db
@@ -84,15 +90,31 @@ async def lifespan(app: FastAPI):
             await setup_receipts_schema()
             from postgresql_db.setup_flight_schema import setup as setup_flight_schema
             await setup_flight_schema()
+            from postgresql_db.setup_navan_schema import setup_navan_schema
+            await setup_navan_schema()
             from postgresql_db.notifications_schema import ensure_notifications_schema
             await ensure_notifications_schema()
         except Exception as schema_err:
             logger.warning(f"Schema verification note: {schema_err}")
+        try:
+            from postgresql_db.setup_rls_security import ensure_rls_security
+            async with get_pool().acquire() as rls_conn:
+                await ensure_rls_security(rls_conn)
+        except Exception as rls_err:
+            logger.warning(f"RLS security setup note: {rls_err}")
     except Exception:
         logger.exception("Application startup failed", extra={"event": "application_startup_failed"})
         raise
 
     background_tasks = []
+
+    # 0. Initial Navan sync in background task
+    from services.navan_service import sync_navan_to_database
+    navan_task = asyncio.create_task(sync_navan_to_database(), name="navan-sync")
+    navan_task.add_done_callback(
+        partial(log_background_task_result, task_name="navan-sync")
+    )
+    background_tasks.append(navan_task)
 
     # 1. Start distributed cache invalidation listener (LISTEN/NOTIFY)
     cache_task = asyncio.create_task(start_cache_invalidation_listener(), name="cache-listener")
@@ -140,18 +162,26 @@ async def lifespan(app: FastAPI):
         )
 
     # 5. Initialize RabbitMQ Manager (Cross-Service Asynchronous Messaging)
-    from services.rabbitmq_service import rabbitmq_manager
-    await rabbitmq_manager.connect()
+    rabbitmq_enabled = os.getenv("RABBITMQ_ENABLED", "false").lower() in ("true", "1", "yes")
+    if rabbitmq_enabled:
+        from services.rabbitmq_service import rabbitmq_manager
+        await rabbitmq_manager.connect()
+    else:
+        logger.info(
+            "RabbitMQ disabled (set RABBITMQ_ENABLED=true in .env to enable). Operating in in-memory mode.",
+            extra={"event": "rabbitmq_disabled"},
+        )
 
     logger.info("Application startup complete", extra={"event": "application_started"})
     try:
         yield
     finally:
         logger.info("Application shutdown beginning", extra={"event": "application_stopping"})
-        try:
-            await rabbitmq_manager.close()
-        except Exception as rmq_err:
-            logger.warning(f"Error closing RabbitMQ manager: {rmq_err}")
+        if rabbitmq_enabled:
+            try:
+                await rabbitmq_manager.close()
+            except Exception as rmq_err:
+                logger.warning(f"Error closing RabbitMQ manager: {rmq_err}")
         if travel_presence_instance:
             try:
                 await travel_presence_instance.stop()
@@ -299,6 +329,21 @@ app.include_router(graph_router, prefix="/api", tags=["Microsoft Graph"], depend
 # Travel Management API (already prefixed with /api/travel)
 app.include_router(travel_router)
 app.include_router(flight_router)
+app.include_router(navan_router)
+
+@app.get("/api/travel/all-trips")
+@app.get("/api/travel/trips-events")
+@app.get("/api/travel/events")
+@app.get("/api/events")
+@app.get("/api/group-travel")
+@app.get("/api/group-travel/list")
+@app.get("/api/v2/user/travel-events")
+@app.get("/api/navan/all-trips")
+@app.get("/api/navan/trips-events")
+async def navan_all_trips_proxy():
+    from services.navan_service import get_all_trips_grouped
+    return await get_all_trips_grouped()
+
 
 
 # --- Session Middleware ---
@@ -539,3 +584,4 @@ if __name__ == "__main__":
         host=os.getenv("MCP_HOST", "0.0.0.0"),
         port=int(os.getenv("MCP_PORT", "8002")),
     )
+# Navan Group Travel synchronized
