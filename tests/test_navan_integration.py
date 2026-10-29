@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from services.navan_client import (
+from services.navan.navan_client import (
     NavanClient,
     NavanConfig,
     NavanAPIError,
@@ -65,7 +65,7 @@ class TestNavanDateConversion(unittest.TestCase):
 class TestNavanTokenManager(unittest.IsolatedAsyncioTestCase):
     """Tests for token acquisition, caching, and refresh."""
 
-    @patch("services.navan_client.httpx.AsyncClient")
+    @patch("services.navan.navan_client.httpx.AsyncClient")
     async def test_get_access_token_success_and_cache(self, mock_client_cls):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
@@ -90,7 +90,7 @@ class TestNavanTokenManager(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(token2, "test-mock-bearer-token-12345")
         self.assertEqual(mock_http_client.post.call_count, 1)
 
-    @patch("services.navan_client.httpx.AsyncClient")
+    @patch("services.navan.navan_client.httpx.AsyncClient")
     async def test_token_auth_failure_raises_navan_auth_error(self, mock_client_cls):
         mock_resp = MagicMock()
         mock_resp.status_code = 401
@@ -109,7 +109,7 @@ class TestNavanErrorHandling(unittest.IsolatedAsyncioTestCase):
     """Tests for structured handling of 400, 401, 403, 429, and 500 responses."""
 
     @patch.object(NavanClient, "get_access_token", new_callable=AsyncMock)
-    @patch("services.navan_client.httpx.AsyncClient")
+    @patch("services.navan.navan_client.httpx.AsyncClient")
     async def test_401_triggers_single_refresh_and_retry(self, mock_client_cls, mock_get_token):
         mock_get_token.return_value = "token-xyz"
 
@@ -127,7 +127,7 @@ class TestNavanErrorHandling(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mock_get_token.call_count, 3)
 
     @patch.object(NavanClient, "get_access_token", new_callable=AsyncMock)
-    @patch("services.navan_client.httpx.AsyncClient")
+    @patch("services.navan.navan_client.httpx.AsyncClient")
     async def test_403_raises_forbidden_with_diagnostics(self, mock_client_cls, mock_get_token):
         mock_get_token.return_value = "token-xyz"
 
@@ -148,7 +148,7 @@ class TestNavanErrorHandling(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ctx.exception.request_id, "req-403-abc")
 
     @patch.object(NavanClient, "get_access_token", new_callable=AsyncMock)
-    @patch("services.navan_client.httpx.AsyncClient")
+    @patch("services.navan.navan_client.httpx.AsyncClient")
     async def test_500_server_error_captures_diagnostics(self, mock_client_cls, mock_get_token):
         mock_get_token.return_value = "token-xyz"
 

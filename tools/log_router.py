@@ -3,9 +3,9 @@ from typing import Optional, Any, Dict
 from uuid import UUID
 from pydantic import BaseModel, Field
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from services.auth_service import get_current_user_id_dependency
-from services.audit_service import get_audit_logs, log_audit_event
-from services.system_log_service import get_system_logs, log_system_event, get_system_log_stats
+from services.shared.auth_service import get_current_user_id_dependency
+from services.shared.audit_service import get_audit_logs, log_audit_event
+from services.shared.system_log_service import get_system_logs, log_system_event, get_system_log_stats
 
 router = APIRouter()
 

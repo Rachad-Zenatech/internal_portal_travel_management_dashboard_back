@@ -70,36 +70,49 @@ flowchart TD
 
 ---
 
-## Directory Structure
+<!-- project-structure:start -->
+## Project Structure
 
 ```text
-internal_portal_travel_management_backend/
-+-- alembic/                    # Database migrations and environment configs
-+-- models/                     # Pydantic v2 domain schemas
-�   +-- rbac_model.py           # User, role, permission models
-�   +-- notification_model.py   # Notification models
-+-- postgresql_db/              # Database pool & DDL scripts
-�   +-- database.py             # asyncpg get_pool() manager
-�   +-- setup_pbac_schema.py    # PBAC permission tables
-�   +-- seed_database.py        # Seed script for initial admin user & roles
-+-- services/                   # Core business logic
-�   +-- auth_service.py         # SSO login and session management
-�   +-- rbac_service.py         # PBAC permission resolution & checks
-�   +-- cache_service.py        # Memory cache & PostgreSQL NOTIFY invalidation
-�   +-- audit_service.py        # Action logging and request audit trails
-�   +-- notification_service.py # SSE broadcast queues
-�   +-- gemini_service.py       # AI assistant integration
-�   +-- service_security_policy.py # require_permission() FastAPI dependencies
-+-- tools/                      # FastAPI endpoint routers
-�   +-- auth_router.py          # /api/auth endpoints
-�   +-- rbac_router.py          # /api/configuration endpoints
-�   +-- notification_router.py  # /api/notifications endpoints
-�   +-- log_router.py           # /api/logs endpoints
-�   +-- observability.py        # /health/live and telemetry
-+-- server.py                   # Root FastAPI app & router registry
-+-- requirements.txt
-+-- run_server.sh
+server.py             # FastAPI app: startup/shutdown, middleware, router registration
+tools/                # HTTP routers (FastAPI APIRouter), one file per feature
+services/             # Business logic, grouped by feature (below)
+  shared/             # Used by several features: auth, RBAC, caching, logging, audit, security
+    airport_service.py, audit_service.py, auth_service.py
+    cache_service.py, logging_service.py, rbac_service.py
+    service_security_policy.py, system_log_service.py
+  ai/                 # Gemini clients, assistant chat, guardrails, tracing, semantic cache, usage limits
+    ai_guardrails.py, ai_observability.py, ai_usage_service.py
+    assistant_chat_service.py, gemini_service.py, model_router.py
+    ollama_service.py, semantic_cache.py
+  notifications/      # Notifications and messaging (SSE, RabbitMQ, MQTT, cross-portal events)
+    ceo_event_publisher.py, mqtt_presence.py, notification_service.py
+    rabbitmq_service.py
+  flights/            # Flight tracking sessions and flight data collection
+    flight_collector_service.py, flight_session_service.py
+  microsoft_graph/    # Microsoft Graph (Entra users/org) client and background sync
+    graph_service.py, graph_sync_job.py
+  navan/              # Navan booking API client and trip/expense sync
+    navan_client.py, navan_service.py
+  travel/             # Travel requests, receipts (OCR/AI extraction), currencies
+    currency_service.py, receipt_extractor.py, travel_service.py
+models/               # Pydantic request/response models
+postgresql_db/        # database.py (asyncpg pool) and setup_*_schema.py table scripts
+mcp_tools/            # MCP tools and prompts (also used by the AI assistant via run_tool)
+alembic/              # Database migrations
+scripts/              # Dev/ops scripts (seed, reset, pull prod data)
+tests/                # Tests
+docs/                 # Longer design and integration docs
 ```
+
+### Where new code goes
+
+* **New feature `<x>`:** logic in `services/<x>/`, endpoints in `tools/<x>_router.py`, models in `models/`, tables in `postgresql_db/setup_<x>_schema.py`.
+* **Code two or more features use** goes in `services/shared/` (or `services/ai/`, `services/notifications/` when it fits there). A feature folder must not import another feature's folder; move the common piece to `services/shared/` instead.
+* **Never add files at the root of `services/`.** Every module lives in a feature or shared folder.
+* **Imports are absolute** (`from services.shared.auth_service import ...`). The folders are namespace packages with no `__init__.py`, like the rest of the repo.
+* **When you move a module,** update every import, `mock.patch("...")` string and doc path, and fix any `__file__`-relative path in it (one more folder deep means one more `dirname`).
+<!-- project-structure:end -->
 
 ---
 

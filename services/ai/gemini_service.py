@@ -6,7 +6,7 @@ from typing import Any, Optional, List, Dict, AsyncGenerator
 from dotenv import load_dotenv
 
 # Ensure environment variables are loaded immediately from .env
-_env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+_env_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), ".env")
 load_dotenv(_env_path)
 load_dotenv()
 
