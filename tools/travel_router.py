@@ -12,12 +12,23 @@ from datetime import datetime, timezone, timedelta, date
 from typing import Optional, List, Dict, Any, Union
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Query, HTTPException, status, Body, File, UploadFile, Form, Response
+from fastapi import APIRouter, Query, HTTPException, status, Body, File, UploadFile, Form, Response, Depends
 from pydantic import BaseModel
 from postgresql_db.database import fetch_all, fetch_one, execute, get_pool
 from services.travel.receipt_extractor import extract_receipt_data, ai_refine_receipt_data
 from services.travel.currency_service import get_country_currencies_catalog
-from models.travel.travel_models import TravelReceiptCreate
+from models.travel.travel_models import (
+    TravelReceiptCreate,
+    EventScheduleItemCreate,
+    TravelVehicleCreate,
+    VehicleSeatAssignmentRequest,
+    VehicleDepartureBroadcastRequest,
+    VehicleCheckInRequest,
+    VehicleDriverAssignRequest,
+)
+from models.notifications.notification_model import NotificationCreate
+from services.notifications.notification_service import create_notification, create_notifications_for_users
+from services.shared.vehicle_specs_library import lookup_vehicle_specs, query_nhtsa_make_models, generate_dynamic_seat_layout
 from services.travel.travel_service import (
     get_all_budgets,
     get_budget_detail,
@@ -28,6 +39,13 @@ from services.travel.travel_service import (
     create_stipend,
     disburse_stipend,
     delete_stipend,
+    get_stipends_events_overview,
+    save_global_stipend_setup,
+    save_custom_stipend_change,
+    approve_event_stipends,
+    reject_event_stipends,
+    approve_single_stipend,
+    reject_single_stipend,
     get_all_coverages,
     create_coverage,
     delete_coverage,
@@ -44,6 +62,8 @@ from services.travel.travel_service import (
     BudgetCreate,
     LineItemCreate,
     StipendCreate,
+    GlobalStipendSetupRequest,
+    CustomStipendChangeRequest,
     SpecialCoverageCreate,
     DroneGearCreate,
     SpecialLuggageCreate,
@@ -52,6 +72,9 @@ from services.travel.travel_service import (
 )
 from services.navan.navan_service import get_all_trips_grouped, sync_navan_to_database, parse_flight_legs
 from services.shared.airport_service import clean_car_location
+from services.navan.acriss_mapping import resolve_acriss_vehicle
+from services.shared.auth_service import get_current_user_id_dependency
+from services.travel.visibility_service import get_visibility_context, visible_event_ids, redact_for_ceo
 
 logger = logging.getLogger(__name__)
 
@@ -194,25 +217,30 @@ def extract_car_record(r: Dict[str, Any]) -> Dict[str, Any]:
     is_cancelled = status_str in ("CANCELED", "CANCELLED", "VOIDED")
     conf_num = r.get("confirmation_number") or r.get("booking_id")
 
-    # Payment Not Made validation
+    # Payment status validation
     is_unpaid = bool(conf_num) and (
         spend <= 0.0
         or is_cancelled
-        or r.get("vehicle_name") == "Payment Not Made - No Car Information yet"
-        or r.get("rental_company_name") == "Payment Not Made - No Car Information yet"
+        or status_str in ("CANCELED", "CANCELLED", "VOIDED")
     )
 
-    if is_unpaid:
-        msg = "Payment Not Made - No Car Information yet"
-        vendor = msg
-        rental_company = msg
-        vehicle_name = None
-        car_description = None
-    else:
-        vendor = r.get("vendor") or raw.get("rentalCompanyName") or "No Vehicles information"
-        rental_company = r.get("rental_company_name") or vendor or "No Vehicles information"
-        vehicle_name = None
-        car_description = None
+    raw_v = (r.get("rental_company_name") or r.get("vendor") or raw.get("rentalCompanyName") or raw.get("vendor") or "").strip()
+    if not raw_v or raw_v in ("No Vehicles information", "Payment Not Made - No Car Information yet"):
+        if segs and isinstance(segs[0], dict):
+            raw_v = (segs[0].get("providerName") or "").strip()
+    vendor = raw_v or "Rental Car Provider"
+    rental_company = vendor
+
+    car_cat_raw = raw.get("carType") or r.get("car_type") or "STANDARD"
+    car_res = resolve_acriss_vehicle(vendor, car_cat_raw)
+
+    vehicle_name = r.get("vehicle_name")
+    if not vehicle_name or vehicle_name in ("No Vehicles information", "Payment Not Made - No Car Information yet"):
+        vehicle_name = car_res["vehicle_name"]
+
+    car_description = r.get("car_description")
+    if not car_description or car_description in ("No Vehicles information", "Payment Not Made - No Car Information yet"):
+        car_description = f"{car_res['acriss_code']} - {car_res['vehicle_class']}"
 
     # Extract car_uuid and trip_uuid directly from Navan payload
     car_uuid = raw.get("uuid") or str(r.get("uuid") or r.get("id") or "")
@@ -246,13 +274,17 @@ def extract_car_record(r: Dict[str, Any]) -> Dict[str, Any]:
         "event_name": r.get("event_name") or r.get("trip_name"),
         "vendor": vendor,
         "rental_company": rental_company,
-        "category": raw.get("carType") or r.get("category") or "Full-Size",
+        "category": car_res["vehicle_class"],
         "vehicle_name": vehicle_name,
         "car_description": car_description,
-        "car_type": raw.get("carType"),
+        "car_type": car_cat_raw,
+        "acriss_code": car_res["acriss_code"],
+        "make": car_res["make"],
+        "model": car_res["model"],
         "car_image_url": raw.get("carImageUrl") or r.get("car_image_url"),
-        "num_passengers": raw.get("numPassengers") or r.get("passengers_count"),
-        "num_bags": raw.get("numBags") or r.get("bags_count"),
+        "num_passengers": raw.get("numPassengers") or r.get("passengers_count") or car_res["seats"],
+        "num_bags": raw.get("numBags") or r.get("bags_count") or car_res["bags"],
+        "seat_layout": car_res["seat_layout"],
         "car_uuid": str(car_uuid) if car_uuid else None,
         "trip_uuid": str(trip_uuid) if trip_uuid else None,
         "pickup_location": pickup_loc,
@@ -310,17 +342,22 @@ def extract_train_record(r: Dict[str, Any]) -> Dict[str, Any]:
 @router.get("/events")
 @router.get("/group-travel/list")
 @router.get("/group-travel")
-async def all_trips_grouped():
+async def all_trips_grouped(user_id: UUID = Depends(get_current_user_id_dependency)):
     """
     Returns genuine Navan bookings grouped by event name with full itemized
     hotel, car rental, flight, and train details for every traveler.
     """
-    return await get_all_trips_grouped()
+    ctx = await get_visibility_context(user_id)
+    return await get_all_trips_grouped(None if ctx["is_manager"] else await visible_event_ids(ctx))
 
 
 @router.get("/events/{event_id}")
-async def get_single_event(event_id: UUID):
+async def get_single_event(event_id: UUID, user_id: UUID = Depends(get_current_user_id_dependency)):
     """Retrieves an individual event and its verified Navan attendee roster."""
+    ctx = await get_visibility_context(user_id)
+    allowed = await visible_event_ids(ctx)
+    if allowed is not None and event_id not in allowed:
+        raise HTTPException(status_code=403, detail="You can only view events assigned to you")
     ev = await fetch_one("SELECT * FROM travel_events WHERE id = $1", event_id)
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found")
@@ -341,10 +378,15 @@ async def list_genuine_flights(
     traveler_email: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
+    user_id: UUID = Depends(get_current_user_id_dependency),
 ):
     """Returns genuine flight bookings extracted directly from Navan API records."""
+    ctx = await get_visibility_context(user_id)
     where_parts = ["booking_type = 'FLIGHT'"]
     params: List[Any] = []
+    if not ctx["is_manager"]:
+        where_parts.append("LOWER(traveler_email) = (SELECT LOWER(email) FROM users WHERE id = $1)")
+        params.append(user_id)
     if isinstance(traveler_email, str) and traveler_email:
         params.append(traveler_email.lower())
         where_parts.append(f"LOWER(traveler_email) = ${len(params)}")
@@ -368,10 +410,15 @@ async def list_genuine_hotels(
     traveler_email: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
+    user_id: UUID = Depends(get_current_user_id_dependency),
 ):
     """Returns genuine hotel bookings extracted directly from Navan API records."""
+    ctx = await get_visibility_context(user_id)
     where_parts = ["booking_type = 'HOTEL'"]
     params: List[Any] = []
+    if not ctx["is_manager"]:
+        where_parts.append("LOWER(traveler_email) = (SELECT LOWER(email) FROM users WHERE id = $1)")
+        params.append(user_id)
     if isinstance(traveler_email, str) and traveler_email:
         params.append(traveler_email.lower())
         where_parts.append(f"LOWER(traveler_email) = ${len(params)}")
@@ -391,19 +438,23 @@ async def list_genuine_hotels(
 
 
 @router.get("/car-rentals")
-@router.get("/vehicles")
 async def list_genuine_car_rentals(
     traveler_email: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
+    user_id: UUID = Depends(get_current_user_id_dependency),
 ):
     """
     Returns genuine car rentals extracted directly from Navan API records.
     Validates confirmation numbers and applies 'Payment Not Made - No Car Information yet'
     when unpaid.
     """
+    ctx = await get_visibility_context(user_id)
     where_parts = ["booking_type = 'CAR'"]
     params: List[Any] = []
+    if not ctx["is_manager"]:
+        where_parts.append("LOWER(traveler_email) = (SELECT LOWER(email) FROM users WHERE id = $1)")
+        params.append(user_id)
     if isinstance(traveler_email, str) and traveler_email:
         params.append(traveler_email.lower())
         where_parts.append(f"LOWER(traveler_email) = ${len(params)}")
@@ -426,10 +477,15 @@ async def list_genuine_car_rentals(
 async def list_genuine_trains(
     traveler_email: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
+    user_id: UUID = Depends(get_current_user_id_dependency),
 ):
     """Returns genuine train / rail bookings extracted directly from Navan API records."""
+    ctx = await get_visibility_context(user_id)
     where_parts = ["booking_type IN ('RAIL', 'TRAIN')"]
     params: List[Any] = []
+    if not ctx["is_manager"]:
+        where_parts.append("LOWER(traveler_email) = (SELECT LOWER(email) FROM users WHERE id = $1)")
+        params.append(user_id)
     if isinstance(traveler_email, str) and traveler_email:
         params.append(traveler_email.lower())
         where_parts.append(f"LOWER(traveler_email) = ${len(params)}")
@@ -456,13 +512,18 @@ async def list_all_bookings(
     search: Optional[str] = Query(None),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    user_id: UUID = Depends(get_current_user_id_dependency),
 ):
     """
     Unified bookings endpoint returning structured, genuine records
     parsed directly from Navan API bookings.
     """
+    ctx = await get_visibility_context(user_id)
     where_parts = ["1=1"]
     params: List[Any] = []
+    if not ctx["is_manager"]:
+        where_parts.append("LOWER(traveler_email) = (SELECT LOWER(email) FROM users WHERE id = $1)")
+        params.append(user_id)
 
     if isinstance(booking_type, str) and booking_type and booking_type.upper() != "ALL":
         params.append(booking_type.upper())
@@ -559,6 +620,94 @@ async def get_weekly_travel_roster():
             entry["total_spend"] = round(entry["total_spend"] + spend_val, 2)
 
         return list(roster_by_email.values())
+
+
+# ---------------------------------------------------------------------------
+# Dashboard Trip Globe: where each event's trip is headed
+# ---------------------------------------------------------------------------
+@router.get("/dashboard/trip-locations")
+async def dashboard_trip_locations(limit: int = Query(60, ge=1, le=200)):
+    """
+    Returns a map pin for every event that has Navan trip bookings.
+    Uses the event hotel's coordinates from Navan when available, otherwise geocodes
+    the destination city of the event's first flight (cached in geocode_cache).
+    Current and upcoming events come first. pending_geocodes > 0 means more pins will
+    appear on a later call once background geocoding finishes.
+    """
+    rows = await fetch_all("""
+        SELECT e.id, e.title, e.start_date, e.end_date, e.status,
+               h.hotel_name, h.hotel_address, h.latitude, h.longitude,
+               f.dest_city, f.dest_state, f.dest_country
+        FROM travel_events e
+        LEFT JOIN LATERAL (
+            SELECT COALESCE(NULLIF(nb.raw_data->>'hotelName', ''), nb.vendor) AS hotel_name,
+                   nb.hotel_address,
+                   NULLIF(nb.raw_data->>'hotelLatitude', '')::float8 AS latitude,
+                   NULLIF(nb.raw_data->>'hotelLongitude', '')::float8 AS longitude
+            FROM navan_bookings nb
+            WHERE nb.event_id = e.id
+              AND nb.booking_type = 'HOTEL'
+              AND COALESCE(NULLIF(nb.raw_data->>'hotelLatitude', '')::float8, 0) <> 0
+            -- Longest stay = the event's base, not a layover night
+            ORDER BY (nb.booking_status IN ('CANCELED', 'CANCELLED')), (nb.end_date - nb.start_date) DESC NULLS LAST, nb.start_date
+            LIMIT 1
+        ) h ON true
+        LEFT JOIN LATERAL (
+            SELECT nb.raw_data->'destination'->>'city' AS dest_city,
+                   nb.raw_data->'destination'->>'state' AS dest_state,
+                   nb.raw_data->'destination'->>'country' AS dest_country
+            FROM navan_bookings nb
+            WHERE nb.event_id = e.id
+              AND nb.booking_type = 'FLIGHT'
+              AND COALESCE(nb.raw_data->'destination'->>'city', '') <> ''
+            ORDER BY (nb.booking_status IN ('CANCELED', 'CANCELLED')), nb.start_date
+            LIMIT 1
+        ) f ON true
+        WHERE EXISTS (SELECT 1 FROM navan_bookings nb WHERE nb.event_id = e.id)
+        ORDER BY (e.end_date < CURRENT_DATE), e.start_date ASC
+        LIMIT $1
+    """, limit)
+
+    def flight_place(r) -> Optional[str]:
+        parts = [r.get("dest_city"), r.get("dest_state"), r.get("dest_country")]
+        return ", ".join(p.strip() for p in parts if p and p.strip()) or None
+
+    from services.travel.geocode_service import geocode_places
+    geocoded = await geocode_places([p for r in rows if r["latitude"] is None and (p := flight_place(r))])
+
+    pins = []
+    pending = 0
+    for r in rows:
+        if r["latitude"] is not None:
+            lat, lng, source = r["latitude"], r["longitude"], "hotel"
+            place = r["hotel_name"] or flight_place(r) or r["title"]
+            address = r["hotel_address"]
+        else:
+            place = flight_place(r)
+            if not place:
+                continue
+            if place not in geocoded:
+                pending += 1
+                continue
+            point = geocoded[place]
+            if not point:
+                continue
+            lat, lng, source = point[0], point[1], "destination"
+            address = place
+        pins.append({
+            "event_id": str(r["id"]),
+            "title": r["title"],
+            "start_date": r["start_date"].isoformat() if r["start_date"] else None,
+            "end_date": r["end_date"].isoformat() if r["end_date"] else None,
+            "status": r["status"],
+            "place": place,
+            "address": address,
+            "latitude": lat,
+            "longitude": lng,
+            "source": source,
+        })
+
+    return {"locations": pins, "pending_geocodes": pending}
 
 
 # ---------------------------------------------------------------------------
@@ -811,7 +960,7 @@ async def remove_budget(budget_id: UUID):
 
 
 # ---------------------------------------------------------------------------
-# 7. Travel Operations: Stipends
+# 7. Travel Operations: Stipends ("User stipends for who")
 # ---------------------------------------------------------------------------
 @router.get("/stipends")
 async def list_stipends():
@@ -870,10 +1019,50 @@ async def list_stipend_events():
     return {"total": len(results), "events": results}
 
 
-@router.post("/stipends", status_code=status.HTTP_201_CREATED)
+@router.get("/stipends/events-overview")
+async def get_stipends_events_overview_route(scope: str = Query("upcoming_inprogress")):
+    return await get_stipends_events_overview(scope)
+
+
+@router.post("/stipends/events/{event_id}/global-setup")
+async def save_global_stipend_setup_route(event_id: UUID, payload: GlobalStipendSetupRequest):
+    return await save_global_stipend_setup(event_id, payload)
+
+
+@router.post("/stipends/events/{event_id}/approve")
+async def approve_event_stipends_route(event_id: UUID, payload: Dict[str, Any] = Body(default={})):
+    return await approve_event_stipends(event_id, payload.get("approved_by", "Admin"))
+
+
+@router.post("/stipends/events/{event_id}/reject")
+async def reject_event_stipends_route(event_id: UUID, payload: Dict[str, Any] = Body(default={})):
+    return await reject_event_stipends(event_id, payload.get("reason"))
+
+
 @router.post("/stipends/custom", status_code=status.HTTP_201_CREATED)
+async def make_custom_stipend_route(payload: CustomStipendChangeRequest):
+    return await save_custom_stipend_change(payload)
+
+
+@router.post("/stipends", status_code=status.HTTP_201_CREATED)
 async def make_stipend(payload: StipendCreate):
     return await create_stipend(payload)
+
+
+@router.post("/stipends/{stipend_id}/approve")
+async def approve_single_stipend_route(stipend_id: UUID, payload: Dict[str, Any] = Body(default={})):
+    res = await approve_single_stipend(stipend_id, payload.get("approved_by", "Admin"))
+    if not res:
+        raise HTTPException(status_code=404, detail="Stipend not found")
+    return res
+
+
+@router.post("/stipends/{stipend_id}/reject")
+async def reject_single_stipend_route(stipend_id: UUID, payload: Dict[str, Any] = Body(default={})):
+    res = await reject_single_stipend(stipend_id, payload.get("reason"))
+    if not res:
+        raise HTTPException(status_code=404, detail="Stipend not found")
+    return res
 
 
 @router.put("/stipends/{stipend_id}/disburse")
@@ -1644,3 +1833,906 @@ async def delete_receipt(receipt_id: UUID):
         await emit_cache_invalidation(scope="receipts", key=str(receipt_id))
     except Exception as e:
         logger.debug(f"Cache invalidation notice: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Event Schedule & Meeting Spots Calendar Endpoints
+# ---------------------------------------------------------------------------
+def _parse_time_sort_key(time_str: Optional[str]) -> int:
+    if not time_str:
+        return 999999
+    try:
+        cleaned = str(time_str).strip().upper()
+        if "AM" in cleaned or "PM" in cleaned:
+            dt = datetime.strptime(cleaned, "%I:%M %p")
+            return dt.hour * 60 + dt.minute
+        elif ":" in cleaned:
+            parts = cleaned.split(":")
+            return int(parts[0]) * 60 + int(parts[1])
+    except Exception:
+        pass
+    return 999999
+
+
+@router.get("/calendar/schedule")
+async def get_calendar_schedule(
+    event_id: Optional[str] = Query(None),
+    user_email: Optional[str] = Query(None),
+    is_admin_override: bool = Query(False),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    user_id: UUID = Depends(get_current_user_id_dependency),
+):
+    """
+    Returns calendar schedule items and meeting spots for today, tomorrow, and upcoming dates.
+    - If user is a regular attendee, scopes automatically to their attending event.
+    - If user is CEO/EA/Admin, allows viewing all events or filtering by event.
+    """
+    clean_event_id: Optional[UUID] = None
+    if event_id and str(event_id).strip() not in ("None", "all", "undefined", ""):
+        try:
+            clean_event_id = UUID(str(event_id).strip())
+        except (ValueError, TypeError):
+            clean_event_id = None
+
+    clean_email: Optional[str] = None
+    if user_email and str(user_email).strip() not in ("None", "undefined", ""):
+        clean_email = str(user_email).strip()
+
+    ctx = await get_visibility_context(user_id)
+    user_event_ids = await visible_event_ids(ctx)
+
+    query = """
+        SELECT s.*,
+               e.title as event_title,
+               e.location as event_location,
+               e.start_date as event_start_date,
+               e.end_date as event_end_date
+        FROM event_schedule_items s
+        JOIN travel_events e ON s.event_id = e.id
+    """
+    params = []
+    where_clauses = []
+
+    if clean_event_id:
+        params.append(clean_event_id)
+        where_clauses.append(f"s.event_id = ${len(params)}")
+    elif user_event_ids is not None:
+        where_clauses.append(f"s.event_id = ANY(${len(params) + 1}::uuid[])")
+        params.append(user_event_ids)
+
+    if where_clauses:
+        query += " WHERE " + " AND ".join(where_clauses)
+
+    query += " ORDER BY s.schedule_date ASC"
+    rows = await fetch_all(query, *params)
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    tomorrow_str = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d")
+
+    all_items = []
+    today_items = []
+    tomorrow_items = []
+
+    for r in rows:
+        item = dict(r)
+        if item.get("schedule_date"):
+            item["schedule_date"] = str(item["schedule_date"])
+
+        all_items.append(item)
+        if item.get("schedule_date") == today_str:
+            today_items.append(item)
+        elif item.get("schedule_date") == tomorrow_str:
+            tomorrow_items.append(item)
+
+    all_items.sort(key=lambda x: (x.get("schedule_date", ""), _parse_time_sort_key(x.get("start_time"))))
+    today_items.sort(key=lambda x: _parse_time_sort_key(x.get("start_time")))
+    tomorrow_items.sort(key=lambda x: _parse_time_sort_key(x.get("start_time")))
+
+    start = (page - 1) * page_size
+    paged_items = all_items[start:start + page_size]
+    return {
+        "today_date": today_str,
+        "tomorrow_date": tomorrow_str,
+        "today_items": today_items,
+        "tomorrow_items": tomorrow_items,
+        "all_items": paged_items,
+        "total_items": len(all_items),
+        "page": page,
+        "page_size": page_size,
+        "total_pages": (len(all_items) + page_size - 1) // page_size,
+    }
+
+
+@router.post("/calendar/schedule", status_code=status.HTTP_201_CREATED)
+async def create_schedule_item(payload: EventScheduleItemCreate):
+    """
+    Creates a new schedule item or meeting spot for a travel event.
+    """
+    try:
+        schedule_date = date.fromisoformat(payload.schedule_date)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="schedule_date must be YYYY-MM-DD")
+
+    row = await fetch_one(
+        """
+        INSERT INTO event_schedule_items (
+            id, event_id, schedule_date, start_time, end_time, title,
+            activity_type, meeting_spot, meeting_spot_instructions,
+            assigned_vehicle_name, target_audience, coordinator_name, notes
+        ) VALUES (
+            $1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13
+        ) RETURNING *
+        """,
+        uuid4(),
+        payload.event_id,
+        schedule_date,
+        payload.start_time,
+        payload.end_time,
+        payload.title,
+        payload.activity_type,
+        payload.meeting_spot,
+        payload.meeting_spot_instructions,
+        payload.assigned_vehicle_name,
+        payload.target_audience,
+        payload.coordinator_name,
+        payload.notes,
+    )
+    return dict(row)
+
+
+@router.delete("/calendar/schedule/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_schedule_item(item_id: UUID):
+    await execute("DELETE FROM event_schedule_items WHERE id = $1", item_id)
+
+
+# ---------------------------------------------------------------------------
+# Vehicle Library & Seating Capacity Endpoints
+# ---------------------------------------------------------------------------
+@router.get("/vehicles")
+async def list_vehicles(
+    event_id: Optional[UUID] = Query(None),
+    user_email: Optional[str] = Query(None),
+    user_name: Optional[str] = Query(None),
+    is_admin_override: bool = Query(False),
+    page: int = Query(1, ge=1),
+    page_size: int = Query(50, ge=1, le=200),
+    user_id: UUID = Depends(get_current_user_id_dependency),
+):
+    """
+    Returns ground transport vehicles in the fleet library.
+    - If user is a regular attendee (not CEO/lead/admin), only returns vehicles assigned to their trip(s).
+    - If user is CEO, Lead Coordinator, or Admin (is_admin_override=True), returns global fleet.
+    - Highlights the specific seat assigned to the user if any.
+    """
+    ctx = await get_visibility_context(user_id)
+    user_event_ids = await visible_event_ids(ctx)
+
+    query = """
+        SELECT v.*,
+               e.title as event_title,
+               e.location as event_location,
+               e.start_date as event_start_date,
+               e.end_date as event_end_date
+        FROM travel_vehicles v
+        LEFT JOIN travel_events e ON v.assigned_event_id = e.id
+    """
+    params = []
+    where_clauses = []
+
+    if event_id:
+        params.append(event_id)
+        where_clauses.append(f"v.assigned_event_id = ${len(params)}")
+    elif user_event_ids is not None:
+        # Constrain to events where user is registered as attendee
+        where_clauses.append(f"v.assigned_event_id = ANY(${len(params) + 1}::uuid[])")
+        params.append(user_event_ids)
+
+    if where_clauses:
+        query += " WHERE " + " AND ".join(where_clauses)
+
+    query += " ORDER BY v.created_at DESC, v.seating_capacity DESC"
+    rows = await fetch_all(query, *params) if params else await fetch_all(query)
+
+    results = []
+    normalized_name = (user_name or "").strip().lower()
+    normalized_email = (user_email or "").strip().lower()
+
+    total_results = len(rows)
+    for r in rows[(page - 1) * page_size:page * page_size]:
+        item = dict(r)
+        layout = item.get("seat_layout") or []
+        if isinstance(layout, str):
+            try:
+                layout = json.loads(layout)
+            except Exception:
+                layout = []
+
+        # Count occupied seats vs available seats
+        occupied = 0
+        total_seats = int(item.get("seating_capacity") or 5)
+        user_assigned_seat = None
+
+        for row in layout:
+            for s in row.get("seats", []):
+                occ = s.get("occupant", "")
+                if occ and occ.lower() not in ["empty", "available", "fold-flat"]:
+                    occupied += 1
+                    # Check if current user is sitting here
+                    occ_lower = occ.lower()
+                    if (normalized_name and (normalized_name in occ_lower or occ_lower in normalized_name)) or \
+                       (normalized_email and (normalized_email.split("@")[0] in occ_lower)):
+                        user_assigned_seat = {
+                            "position": s.get("position"),
+                            "row": row.get("row"),
+                            "occupant": occ,
+                            "type": s.get("type"),
+                        }
+
+        item["occupied_seats_count"] = occupied
+        item["available_seats_count"] = max(0, total_seats - occupied)
+        item["seat_layout"] = layout
+        item["user_assigned_seat"] = user_assigned_seat
+
+        passengers = item.get("current_passengers") or []
+        if isinstance(passengers, str):
+            try:
+                passengers = json.loads(passengers)
+            except Exception:
+                passengers = []
+        item["current_passengers"] = passengers
+
+        results.append(item)
+    return {"items": results, "total": total_results, "page": page, "page_size": page_size,
+            "total_pages": (total_results + page_size - 1) // page_size}
+
+
+@router.get("/vehicles/catalog")
+async def get_vehicle_catalog():
+    """
+    Returns the comprehensive vehicle spec catalog from PostgreSQL.
+    Includes:
+    - distinct makes with their benchmark rates and suggested rates
+    - all catalog models with seating capacities, cargo cases, and vehicle class
+    - common models marked for 1-click autocomplete
+    """
+    makes_rows = await fetch_all("""
+        SELECT make, default_daily_rate, rate_range, suggested_rates
+        FROM (
+            SELECT make, default_daily_rate, rate_range, suggested_rates,
+                   ROW_NUMBER() OVER (PARTITION BY make ORDER BY default_daily_rate DESC) as rn
+            FROM vehicle_spec_catalog
+        ) sub
+        WHERE rn = 1
+        ORDER BY make ASC;
+    """)
+    models_rows = await fetch_all("""
+        SELECT make, model, category, vehicle_class, seating_capacity,
+               cargo_cases_capacity, default_daily_rate, rate_range,
+               is_common_model, preferred_agency
+        FROM vehicle_spec_catalog
+        ORDER BY make ASC, model ASC;
+    """)
+    common_models_rows = await fetch_all("""
+        SELECT DISTINCT model
+        FROM vehicle_spec_catalog
+        WHERE is_common_model = TRUE
+        ORDER BY model ASC;
+    """)
+
+    makes_list = []
+    for r in makes_rows:
+        suggested = r["suggested_rates"]
+        if isinstance(suggested, str):
+            try:
+                suggested = json.loads(suggested)
+            except Exception:
+                suggested = []
+        def_rate = float(r["default_daily_rate"])
+        makes_list.append({
+            "make": r["make"],
+            "default_daily_rate": def_rate,
+            "rate_range": r["rate_range"],
+            "suggested_rates": suggested or [
+                round(def_rate * 0.8),
+                round(def_rate),
+                round(def_rate * 1.15),
+                round(def_rate * 1.3),
+            ],
+        })
+
+    models_list = [dict(m) for m in models_rows]
+    common_models = [c["model"] for c in common_models_rows]
+
+    return {
+        "makes": makes_list,
+        "models": models_list,
+        "common_models": common_models,
+    }
+
+
+@router.get("/vehicles/models")
+async def get_models_for_make(
+    make: str = Query(..., description="Vehicle Make (e.g. Chevrolet, Ford, Cadillac)"),
+):
+    """
+    Returns registered vehicle models for a given Make, querying the PostgreSQL catalog
+    first, and supplementing with NHTSA vPIC database models.
+    """
+    db_models = await fetch_all(
+        "SELECT model FROM vehicle_spec_catalog WHERE LOWER(make) = LOWER($1) ORDER BY model ASC",
+        make.strip()
+    )
+    db_model_names = [r["model"] for r in db_models]
+
+    raw_models = await asyncio.to_thread(query_nhtsa_make_models, make)
+    names = list(db_model_names)
+    seen = set(m.lower() for m in names)
+    for m in raw_models:
+        name = m.get("Model_Name", "").strip()
+        if name and name.lower() not in seen:
+            seen.add(name.lower())
+            names.append(name)
+    names.sort()
+    return names[:80]
+
+
+@router.get("/vehicles/lookup-specs")
+async def lookup_specs(
+    make: str = Query(..., description="Vehicle Make (e.g. Cadillac, Chevrolet, Ford, Mercedes-Benz)"),
+    model: Optional[str] = Query(None, description="Vehicle Model (e.g. Escalade, Suburban, Transit, Sprinter)"),
+    vin: Optional[str] = Query(None, description="Optional 17-digit VIN to decode via free U.S. NHTSA vPIC API"),
+):
+    """
+    Vehicle Library Spec Lookup:
+    Queries the PostgreSQL database catalog first. If not found or if VIN provided,
+    queries the NHTSA vPIC API and persists the discovered spec into PostgreSQL.
+    """
+    clean_make = make.strip().title()
+    clean_model = (model or "").strip()
+
+    # 1. Check PostgreSQL vehicle_spec_catalog first
+    if clean_model:
+        db_spec = await fetch_one(
+            """
+            SELECT * FROM vehicle_spec_catalog
+            WHERE LOWER(make) = LOWER($1)
+              AND (LOWER(model) = LOWER($2) OR LOWER(model) LIKE '%' || LOWER($2) || '%' OR LOWER($2) LIKE '%' || LOWER(model) || '%')
+            LIMIT 1
+            """,
+            clean_make, clean_model
+        )
+        if db_spec:
+            seats = int(db_spec["seating_capacity"])
+            v_class = db_spec["vehicle_class"]
+            layout = generate_dynamic_seat_layout(seats, v_class)
+            seat_config_desc = f"{seats}-Passenger (" + "-".join(str(len(r["seats"])) for r in layout) + " Configuration)"
+            return {
+                "make": db_spec["make"],
+                "model": db_spec["model"],
+                "amount_of_seats": seats,
+                "seat_configuration": seat_config_desc,
+                "rows": len(layout),
+                "vehicle_class": v_class,
+                "rental_tier": "Database Corporate Fleet Spec",
+                "cargo_pelican_capacity": int(db_spec["cargo_cases_capacity"]),
+                "luggage_capacity_bags": seats + 2,
+                "source": "PostgreSQL Corporate Vehicle Database",
+                "default_seat_layout": layout,
+            }
+
+    # 2. Otherwise query NHTSA vPIC API
+    spec = await asyncio.to_thread(lookup_vehicle_specs, make, model, vin)
+
+    # 3. Cache discovered vehicle into PostgreSQL vehicle_spec_catalog
+    try:
+        if spec.get("make") and spec.get("model") and spec.get("amount_of_seats"):
+            await execute(
+                """
+                INSERT INTO vehicle_spec_catalog (
+                    make, model, category, vehicle_class, seating_capacity,
+                    cargo_cases_capacity, default_daily_rate, rate_range,
+                    is_common_model, preferred_agency, updated_at
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, 'Discovered Spec', NOW())
+                ON CONFLICT (make, model) DO NOTHING
+                """,
+                spec["make"],
+                spec["model"],
+                f"{spec['make']} Fleet",
+                spec.get("vehicle_class", "Passenger Vehicle"),
+                int(spec["amount_of_seats"]),
+                int(spec.get("cargo_pelican_capacity", 4)),
+                180.00,
+                "$140 - $220/day",
+            )
+    except Exception as e:
+        logger.warning(f"Could not cache spec to database: {e}")
+
+    return spec
+
+
+@router.post("/vehicles", status_code=status.HTTP_201_CREATED)
+async def create_vehicle(payload: TravelVehicleCreate):
+    v_id = uuid4()
+
+    # If seat layout not provided, automatically generate it using the free spec library!
+    layout = payload.seat_layout
+    capacity = payload.seating_capacity
+    if not layout:
+        spec = await asyncio.to_thread(lookup_vehicle_specs, payload.make, payload.model)
+        layout = spec.get("default_seat_layout", [])
+        capacity = spec.get("amount_of_seats", capacity)
+
+    passengers = payload.current_passengers or []
+    if isinstance(passengers, str):
+        try:
+            passengers = json.loads(passengers)
+        except Exception:
+            passengers = []
+
+    # If assigned_driver is provided, synchronize the Driver seat (1A) in the seat layout
+    driver_name = (payload.assigned_driver or "").strip()
+    if driver_name and driver_name.lower() not in ["unassigned", "unassigned driver", "available"]:
+        driver_seat_assigned = False
+        for row in layout:
+            for s in row.get("seats", []):
+                if s.get("type") == "driver" or s.get("position") == "1A":
+                    s["occupant"] = driver_name
+                    driver_seat_assigned = True
+                    break
+            if driver_seat_assigned:
+                break
+        if driver_name not in passengers:
+            passengers.append(driver_name)
+
+    row = await fetch_one(
+        """
+        INSERT INTO travel_vehicles (
+            id, vehicle_name, make, model, year, rental_agency, vehicle_class,
+            license_plate, confirmation_code, seating_capacity, cargo_cases_capacity,
+            assigned_event_id, assigned_driver, seat_layout, current_passengers,
+            daily_rate_usd, total_cost_usd, status, notes
+        ) VALUES (
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19
+        ) RETURNING *
+        """,
+        v_id,
+        payload.vehicle_name,
+        payload.make,
+        payload.model,
+        payload.year,
+        payload.rental_agency,
+        payload.vehicle_class,
+        payload.license_plate,
+        payload.confirmation_code,
+        capacity,
+        payload.cargo_cases_capacity,
+        payload.assigned_event_id,
+        payload.assigned_driver,
+        json.dumps(layout, default=str),
+        json.dumps(passengers, default=str),
+        payload.daily_rate_usd,
+        payload.total_cost_usd,
+        payload.status,
+        payload.notes,
+    )
+    return dict(row)
+
+
+@router.put("/vehicles/{vehicle_id}/assign-driver")
+async def update_vehicle_driver(vehicle_id: UUID, payload: VehicleDriverAssignRequest):
+    """
+    Directly assigns or reassigns the primary driver of a vehicle.
+    Synchronizes seat 1A (type == 'driver') in the vehicle seat layout and current passengers.
+    """
+    veh = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found in library")
+
+    layout = veh.get("seat_layout") or []
+    if isinstance(layout, str):
+        try:
+            layout = json.loads(layout)
+        except Exception:
+            layout = []
+
+    passengers = veh.get("current_passengers") or []
+    if isinstance(passengers, str):
+        try:
+            passengers = json.loads(passengers)
+        except Exception:
+            passengers = []
+
+    old_driver = veh.get("assigned_driver")
+    new_driver = payload.assigned_driver.strip()
+
+    # Update driver seat in layout
+    for row in layout:
+        for s in row.get("seats", []):
+            if s.get("type") == "driver" or s.get("position") == "1A":
+                s["occupant"] = new_driver if new_driver and new_driver.lower() not in ["unassigned", "unassigned driver", "available"] else "Available"
+                break
+
+    # Update passengers list
+    if old_driver and old_driver in passengers:
+        passengers.remove(old_driver)
+    if new_driver and new_driver.lower() not in ["unassigned", "unassigned driver", "available"]:
+        if new_driver not in passengers:
+            passengers.append(new_driver)
+
+    await execute(
+        """
+        UPDATE travel_vehicles
+        SET assigned_driver = $2, seat_layout = $3, current_passengers = $4, updated_at = NOW()
+        WHERE id = $1
+        """,
+        vehicle_id,
+        new_driver,
+        json.dumps(layout, default=str),
+        json.dumps(passengers, default=str),
+    )
+
+    updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    return {
+        "status": "success",
+        "message": f"Successfully updated driver for {veh['vehicle_name']} to '{new_driver}'",
+        "vehicle": dict(updated_row),
+    }
+
+
+@router.put("/vehicles/{vehicle_id}/assign-seat")
+async def assign_vehicle_seat(vehicle_id: UUID, payload: VehicleSeatAssignmentRequest):
+    """
+    Assigns or unassigns a passenger from the 20-30 weekly travel roster to an exact seat
+    inside the vehicle's seating layout. If the seat is the driver seat (1A), also updates assigned_driver!
+    """
+    veh = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found in library")
+
+    layout = veh.get("seat_layout") or []
+    if isinstance(layout, str):
+        layout = json.loads(layout)
+
+    passengers = veh.get("current_passengers") or []
+    if isinstance(passengers, str):
+        passengers = json.loads(passengers)
+
+    # Locate and update the seat
+    updated = False
+    driver_to_update = None
+    for row in layout:
+        if row.get("row") == payload.row_number:
+            for s in row.get("seats", []):
+                if s.get("position") == payload.seat_position:
+                    if payload.action == "assign":
+                        s["occupant"] = payload.passenger_name
+                        if payload.passenger_name not in passengers:
+                            passengers.append(payload.passenger_name)
+                        if s.get("type") == "driver" or s.get("position") == "1A":
+                            driver_to_update = payload.passenger_name
+                    else:
+                        s["occupant"] = "Available"
+                        passengers = [p for p in passengers if p != payload.passenger_name]
+                        if s.get("type") == "driver" or s.get("position") == "1A":
+                            driver_to_update = "Unassigned Driver"
+                    updated = True
+                    break
+
+    if driver_to_update:
+        await execute(
+            """
+            UPDATE travel_vehicles
+            SET seat_layout = $2, current_passengers = $3, assigned_driver = $4, updated_at = NOW()
+            WHERE id = $1
+            """,
+            vehicle_id,
+            json.dumps(layout, default=str),
+            json.dumps(passengers, default=str),
+            driver_to_update,
+        )
+    else:
+        await execute(
+            """
+            UPDATE travel_vehicles
+            SET seat_layout = $2, current_passengers = $3, updated_at = NOW()
+            WHERE id = $1
+            """,
+            vehicle_id,
+            json.dumps(layout, default=str),
+            json.dumps(passengers, default=str),
+        )
+
+    updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    return {
+        "status": "success",
+        "message": f"Successfully updated seat {payload.seat_position} in {veh['vehicle_name']}",
+        "vehicle": dict(updated_row),
+    }
+
+
+@router.post("/vehicles/{vehicle_id}/broadcast-departure")
+async def broadcast_vehicle_departure(vehicle_id: UUID, payload: VehicleDepartureBroadcastRequest):
+    """
+    Allows whoever is assigned to the vehicle (or admin/coordinator) to send out a departure
+    notification when they are loading up or leaving the event.
+    Notifies everyone registered on that trip/event so they can check into the car.
+    """
+    veh = await fetch_one("""
+        SELECT v.*, e.title as event_title, e.location as event_location
+        FROM travel_vehicles v
+        LEFT JOIN travel_events e ON v.assigned_event_id = e.id
+        WHERE v.id = $1
+    """, vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found in library")
+
+    passengers = veh.get("current_passengers") or []
+    if isinstance(passengers, str):
+        try:
+            passengers = json.loads(passengers)
+        except Exception:
+            passengers = []
+
+    capacity = int(veh.get("seating_capacity") or 5)
+    seats_left = max(0, capacity - len(passengers))
+    driver_name = payload.broadcaster_name or veh.get("assigned_driver") or "Vehicle Driver"
+    event_title = veh.get("event_title") or "the event"
+    location = payload.departure_location or "Designated Pickup Point"
+    dep_time = payload.departure_time or "soon"
+
+    # Status formatting
+    status_titles = {
+        "loading_up": f"🚗 Loading Up: {veh['vehicle_name']} preparing to depart {event_title}!",
+        "leaving_soon": f"⏰ Leaving Soon: {veh['vehicle_name']} departing in {dep_time}!",
+        "en_route": f"🚀 En Route: {veh['vehicle_name']} has departed!",
+        "arrived": f"🏁 Arrived: {veh['vehicle_name']} reached destination safely.",
+        "cancelled": f"🛑 Departure Update: {veh['vehicle_name']} departure cancelled/delayed.",
+    }
+    title = status_titles.get(payload.departure_status, f"🚗 Travel Transport Update: {veh['vehicle_name']}")
+
+    default_messages = {
+        "loading_up": f"{driver_name} is loading up gear at {location}. Leaving at {dep_time}. {seats_left} seats remaining — check in now to ride along!",
+        "leaving_soon": f"Final boarding call! {driver_name} is departing {location} in {dep_time}. {seats_left} seats remaining. Head to the car now!",
+        "en_route": f"{veh['vehicle_name']} is now en route with {len(passengers)} checked-in passengers.",
+        "arrived": f"{veh['vehicle_name']} has safely arrived at destination.",
+        "cancelled": f"Departure from {location} has been delayed or rescheduled.",
+    }
+    body_message = payload.message if (payload.message and payload.message.strip()) else default_messages.get(payload.departure_status, f"Status update from {driver_name}.")
+
+    # Update vehicle departure columns
+    await execute("""
+        UPDATE travel_vehicles
+        SET departure_status = $2,
+            departure_location = $3,
+            departure_time = $4,
+            departure_message = $5,
+            departure_updated_at = NOW(),
+            departure_updated_by = $6,
+            updated_at = NOW()
+        WHERE id = $1
+    """, vehicle_id, payload.departure_status, location, dep_time, body_message, driver_name)
+
+    # Find everyone on the trip/event to notify them
+    attendee_emails = []
+    if veh.get("assigned_event_id"):
+        att_rows = await fetch_all(
+            "SELECT DISTINCT attendee_email, attendee_name FROM event_attendees WHERE event_id = $1",
+            veh["assigned_event_id"]
+        )
+        attendee_emails = [r["attendee_email"] for r in att_rows if r.get("attendee_email")]
+
+    # Create notifications in the notifications table for attendees (one batch insert)
+    notifications_sent = 0
+    target_recipients = list(dict.fromkeys(attendee_emails)) if attendee_emails else ["*"]
+
+    try:
+        sent = await create_notifications_for_users(NotificationCreate(
+            user_id="",
+            type="VEHICLE_DEPARTURE_ALERT",
+            title=title,
+            message=body_message,
+            link_url=f"/travel/vehicles?eventId={veh.get('assigned_event_id') or ''}&vehicleId={vehicle_id}",
+            entity_type="TravelVehicle",
+            entity_id=str(vehicle_id),
+            sender_name=driver_name,
+            attachments=[{
+                "vehicle_id": str(vehicle_id),
+                "vehicle_name": veh["vehicle_name"],
+                "seats_left": seats_left,
+                "departure_status": payload.departure_status,
+                "location": location,
+                "departure_time": dep_time,
+            }],
+        ), target_recipients)
+        notifications_sent = len(sent)
+    except Exception as e:
+        logger.warning(f"Failed to deliver departure notifications for vehicle {vehicle_id}: {e}")
+
+    updated_row = await fetch_one("""
+        SELECT v.*, e.title as event_title, e.location as event_location
+        FROM travel_vehicles v
+        LEFT JOIN travel_events e ON v.assigned_event_id = e.id
+        WHERE v.id = $1
+    """, vehicle_id)
+
+    return {
+        "status": "success",
+        "message": f"Broadcast sent to {notifications_sent} travelers on {event_title}!",
+        "departure_status": payload.departure_status,
+        "seats_remaining": seats_left,
+        "vehicle": dict(updated_row),
+    }
+
+
+@router.post("/vehicles/{vehicle_id}/check-in")
+async def check_in_to_vehicle(vehicle_id: UUID, payload: VehicleCheckInRequest):
+    """
+    Allows any traveler wanting to leave with the vehicle to check in / board the car,
+    reserving a seat in the car's seating manifest.
+    """
+    veh = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found in library")
+
+    layout = veh.get("seat_layout") or []
+    if isinstance(layout, str):
+        try:
+            layout = json.loads(layout)
+        except Exception:
+            layout = []
+
+    passengers = veh.get("current_passengers") or []
+    if isinstance(passengers, str):
+        try:
+            passengers = json.loads(passengers)
+        except Exception:
+            passengers = []
+
+    capacity = int(veh.get("seating_capacity") or 5)
+    passenger_name = payload.passenger_name.strip()
+
+    if payload.action == "check_out":
+        # Check out
+        passengers = [p for p in passengers if p.lower() != passenger_name.lower()]
+        for row in layout:
+            for s in row.get("seats", []):
+                if s.get("occupant", "").lower() == passenger_name.lower():
+                    s["occupant"] = "Available"
+
+        await execute(
+            """
+            UPDATE travel_vehicles
+            SET seat_layout = $2, current_passengers = $3, updated_at = NOW()
+            WHERE id = $1
+            """,
+            vehicle_id,
+            json.dumps(layout, default=str),
+            json.dumps(passengers, default=str),
+        )
+
+        # Notify driver
+        try:
+            driver_email = veh.get("assigned_driver")
+            await create_notification(NotificationCreate(
+                user_id=driver_email or "*",
+                type="VEHICLE_CHECKOUT_ALERT",
+                title=f"Passenger Checked Out of {veh['vehicle_name']}",
+                message=f"{passenger_name} checked out of {veh['vehicle_name']}. {capacity - len(passengers)} seats available.",
+                link_url=f"/travel/vehicles?vehicleId={vehicle_id}",
+                entity_type="TravelVehicle",
+                entity_id=str(vehicle_id),
+                sender_name=passenger_name,
+            ))
+        except Exception:
+            pass
+
+        updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+        return {
+            "status": "success",
+            "message": f"Successfully checked out {passenger_name} from {veh['vehicle_name']}",
+            "seats_remaining": capacity - len(passengers),
+            "vehicle": dict(updated_row),
+        }
+
+    # Otherwise action == "check_in"
+    # Check if already checked in
+    already_in = any(p.lower() == passenger_name.lower() for p in passengers)
+    if already_in:
+        return {
+            "status": "already_checked_in",
+            "message": f"{passenger_name} is already checked in to {veh['vehicle_name']}!",
+            "seats_remaining": max(0, capacity - len(passengers)),
+            "vehicle": dict(veh),
+        }
+
+    if len(passengers) >= capacity:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{veh['vehicle_name']} is currently full ({len(passengers)}/{capacity} seats occupied). Please choose another vehicle."
+        )
+
+    # Assign seat
+    assigned_seat_pos = None
+    assigned_row_num = None
+
+    # If specific seat requested
+    if payload.seat_position and payload.row_number:
+        for row in layout:
+            if row.get("row") == payload.row_number:
+                for s in row.get("seats", []):
+                    if s.get("position") == payload.seat_position:
+                        s["occupant"] = passenger_name
+                        assigned_seat_pos = s.get("position")
+                        assigned_row_num = row.get("row")
+                        break
+
+    # If no specific seat assigned yet, find first available seat
+    if not assigned_seat_pos:
+        for row in layout:
+            for s in row.get("seats", []):
+                occ = (s.get("occupant") or "").strip().lower()
+                if occ in ["", "available", "empty"] and s.get("type") not in ["driver"]:
+                    s["occupant"] = passenger_name
+                    assigned_seat_pos = s.get("position")
+                    assigned_row_num = row.get("row")
+                    break
+            if assigned_seat_pos:
+                break
+
+    # If no passenger seat was free, assign any available
+    if not assigned_seat_pos:
+        for row in layout:
+            for s in row.get("seats", []):
+                occ = (s.get("occupant") or "").strip().lower()
+                if occ in ["", "available", "empty"]:
+                    s["occupant"] = passenger_name
+                    assigned_seat_pos = s.get("position")
+                    assigned_row_num = row.get("row")
+                    break
+            if assigned_seat_pos:
+                break
+
+    passengers.append(passenger_name)
+
+    await execute(
+        """
+        UPDATE travel_vehicles
+        SET seat_layout = $2, current_passengers = $3, updated_at = NOW()
+        WHERE id = $1
+        """,
+        vehicle_id,
+        json.dumps(layout, default=str),
+        json.dumps(passengers, default=str),
+    )
+
+    # Notify driver of passenger check-in
+    try:
+        driver = veh.get("assigned_driver") or "Driver"
+        await create_notification(NotificationCreate(
+            user_id=driver if "@" in driver else "*",
+            type="VEHICLE_CHECKIN_ALERT",
+            title=f"✅ New Passenger Check-in: {veh['vehicle_name']}",
+            message=f"{passenger_name} checked in to seat {assigned_seat_pos or 'general'}! {capacity - len(passengers)} seats left.",
+            link_url=f"/travel/vehicles?vehicleId={vehicle_id}",
+            entity_type="TravelVehicle",
+            entity_id=str(vehicle_id),
+            sender_name=passenger_name,
+        ))
+    except Exception as e:
+        logger.warning(f"Failed to send checkin notification: {e}")
+
+    updated_row = await fetch_one("SELECT * FROM travel_vehicles WHERE id = $1", vehicle_id)
+    return {
+        "status": "success",
+        "message": f"Welcome aboard! {passenger_name} checked in to seat {assigned_seat_pos or 'assigned'}.",
+        "seat_position": assigned_seat_pos,
+        "row_number": assigned_row_num,
+        "seats_remaining": max(0, capacity - len(passengers)),
+        "vehicle": dict(updated_row),
+    }
+
+
+@router.delete("/vehicles/{vehicle_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_vehicle(vehicle_id: UUID):
+    await execute("DELETE FROM travel_vehicles WHERE id = $1", vehicle_id)

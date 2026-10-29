@@ -51,19 +51,61 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
     if not row:
         raise Exception("Failed to create notification")
 
+    res = _to_response(row)
+    _publish_notification(res)
+    return res
+
+
+async def create_notifications_for_users(data: NotificationCreate, user_ids: List[str]) -> List[NotificationResponse]:
+    """Inserts the same notification for many recipients in one statement; data.user_id is ignored."""
+    if not user_ids:
+        return []
+    sql = """
+        INSERT INTO notifications (user_id, type, title, message, link_url, entity_type, entity_id, sender_name, sender_avatar, attachments, is_read, created_at)
+        SELECT unnest($1::text[]), $2, $3, $4, $5, $6, $7, $8, $9, $10, false, now()
+        RETURNING *
+    """
+    from services.shared.auth_service import current_user_id_ctx
+    ctx_token = current_user_id_ctx.set(None)
+    try:
+        rows = await fetch_all(
+            sql,
+            list(user_ids),
+            data.type,
+            data.title,
+            data.message,
+            data.link_url,
+            data.entity_type,
+            data.entity_id,
+            data.sender_name,
+            data.sender_avatar,
+            json.dumps(data.attachments) if data.attachments is not None else None
+        )
+    finally:
+        current_user_id_ctx.reset(ctx_token)
+
+    results = [_to_response(r) for r in rows]
+    for res in results:
+        _publish_notification(res)
+    return results
+
+
+def _to_response(row) -> NotificationResponse:
     # row from asyncpg Record, decode json for attachments
     row_dict = dict(row)
     if row_dict.get("attachments") and isinstance(row_dict["attachments"], str):
         row_dict["attachments"] = json.loads(row_dict["attachments"])
+    return NotificationResponse(**row_dict)
 
-    res = NotificationResponse(**row_dict)
+
+def _publish_notification(res: NotificationResponse) -> None:
     broadcaster.broadcast(res)
 
     # Publish notification event to MQTT bus for ecosystem integration
     try:
         from services.notifications.mqtt_presence import publish_travel_event
         publish_travel_event(
-            f"travel/notifications/{data.user_id}",
+            f"travel/notifications/{res.user_id}",
             {
                 "eventType": "travel.notification-created",
                 "notificationId": res.id,
@@ -119,8 +161,6 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
         )
     except Exception:
         pass
-
-    return res
 
 
 def broadcast_workflow_sync(entity_type: str = "PurchaseRequest", entity_id: str = ""):
