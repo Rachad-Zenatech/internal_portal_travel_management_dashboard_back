@@ -40,18 +40,18 @@ from services.shared.auth_service import (
 )
 
 # FastAPI routers
-from tools.search import router as search_router
-from tools.rbac_router import router as rbac_router, get_current_user_id
-from tools.auth_router import router as auth_router
-from tools.notification_router import notification_router
-from tools.notification_ws_router import notification_ws_router
-from tools.observability import router as observability_router
-from tools.log_router import router as log_router
-from tools.graph_router import router as graph_router
-from tools.travel_router import router as travel_router
-from tools.flight_router import router as flight_router
-from tools.navan_router import router as navan_router
-from tools.duffel_router import router as duffel_router, webhook_router as duffel_webhook_router
+from tools.shared.search import router as search_router
+from tools.shared.rbac_router import router as rbac_router, get_current_user_id
+from tools.shared.auth_router import router as auth_router
+from tools.notifications.notification_router import notification_router
+from tools.notifications.notification_ws_router import notification_ws_router
+from tools.shared.observability import router as observability_router
+from tools.shared.log_router import router as log_router
+from tools.microsoft_graph.graph_router import router as graph_router
+from tools.travel.travel_router import router as travel_router
+from tools.flights.flight_router import router as flight_router
+from tools.navan.navan_router import router as navan_router
+from tools.duffel.duffel_router import router as duffel_router, webhook_router as duffel_webhook_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, sync_mcp_tools_to_vector_db
