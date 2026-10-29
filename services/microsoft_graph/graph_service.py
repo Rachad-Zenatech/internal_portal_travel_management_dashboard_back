@@ -417,3 +417,34 @@ async def get_cached_or_live_hierarchy(user_oid: str, access_token: Optional[str
     if req_prof is not None:
         _hierarchy_cache[user_oid] = (now + _HIERARCHY_CACHE_TTL_SECONDS, req_prof, chain)
     return req_prof, chain
+
+
+# Full profile used by directory pickers (booking on behalf of a colleague, etc.)
+DIRECTORY_SELECT_FIELDS = (
+    "id,displayName,givenName,surname,mail,userPrincipalName,jobTitle,department,companyName,officeLocation,"
+    "city,state,country,mobilePhone,businessPhones,accountEnabled,usageLocation,employeeId,preferredLanguage"
+)
+
+
+async def search_user_profiles(query: str = "") -> tuple:
+    """
+    Best-effort Graph directory lookup returning (raw Graph user dicts, note). The note explains why the list is empty
+    (no application consent, Graph unreachable, ...) so callers can fall back to portal users and say so.
+    """
+    try:
+        token = await get_app_only_token()
+        if not token:
+            return [], "Microsoft Graph is unavailable (application permission not granted); showing portal users only."
+        safe = (query or "").strip().replace('"', "").replace("'", "")
+        params: dict = {"$select": DIRECTORY_SELECT_FIELDS, "$top": 50}
+        if len(safe) >= 2:
+            params["$search"] = f'"displayName:{safe}" OR "mail:{safe}" OR "userPrincipalName:{safe}"'
+        headers = {"Authorization": f"Bearer {token}", "ConsistencyLevel": "eventual"}
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(f"{GRAPH_BASE_URL}/users", params=params, headers=headers)
+        if resp.status_code == 200:
+            return resp.json().get("value", []), None
+        return [], f"Microsoft Graph returned {resp.status_code}; showing portal users only."
+    except Exception as exc:  # Graph is optional
+        logger.warning("Graph directory lookup failed: %s", type(exc).__name__)
+        return [], "Microsoft Graph could not be reached; showing portal users only."

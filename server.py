@@ -126,7 +126,7 @@ async def lifespan(app: FastAPI):
     background_tasks.append(navan_task)
 
     # 0b. Duffel reconciliation job (unknown booking outcomes, stale bookings, webhook retries, retention purge)
-    from services.duffel_webhook_service import reconcile_loop as duffel_reconcile_loop
+    from services.duffel.duffel_webhook_service import reconcile_loop as duffel_reconcile_loop
     duffel_task = asyncio.create_task(duffel_reconcile_loop(), name="duffel-reconcile")
     duffel_task.add_done_callback(
         partial(log_background_task_result, task_name="duffel-reconcile")

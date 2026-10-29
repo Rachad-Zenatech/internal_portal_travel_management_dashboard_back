@@ -30,8 +30,8 @@ from models.duffel_model import (
     TripCreate,
 )
 from postgresql_db.database import fetch_all, fetch_one, fetch_val, get_pool
-from services import duffel_mapping as dm
-from services.duffel_client import (
+from services.duffel import duffel_mapping as dm
+from services.duffel.duffel_client import (
     DuffelAPIError,
     DuffelConfigError,
     DuffelTimeoutError,
@@ -104,7 +104,7 @@ def _config_guard() -> None:
 # Authorization
 # ---------------------------------------------------------------------------
 async def has_admin_action(user_id: UUID, action: str) -> bool:
-    from services.auth_service import user_can_access_page
+    from services.shared.auth_service import user_can_access_page
     return bool(await user_can_access_page(user_id, ADMIN_PAGE_CODE, action))
 
 
@@ -292,7 +292,7 @@ async def search_locations(query: str) -> List[Dict[str, Any]]:
                     })
         except Exception as exc:  # geocoder is optional; fall through to airports
             logger.warning("Geocoder lookup failed: %s", type(exc).__name__)
-    from services.airport_service import _RAW_AIRPORTS, search_airports
+    from services.shared.airport_service import _RAW_AIRPORTS, search_airports
     for a in search_airports(q, limit=8):
         raw = _RAW_AIRPORTS.get(a["iata"]) or {}
         if raw.get("lat") is not None and raw.get("lon") is not None:
@@ -911,7 +911,7 @@ async def _persist_booking(attempt_id: UUID, norm: Dict[str, Any], raw: Dict[str
 async def _after_create(user_id: UUID, booking: Dict[str, Any], client_ip: Optional[str]) -> None:
     """Audit + notification run only after state is durable; their failure never affects the booking."""
     try:
-        from services.audit_service import log_audit_event
+        from services.shared.audit_service import log_audit_event
         await log_audit_event(
             "duffel_booking", booking["id"], "create", user_id=user_id, ip_address=client_ip,
             new_value={"product": booking["product_type"], "duffel_id": booking["duffel_id"],
@@ -927,7 +927,7 @@ async def _after_create(user_id: UUID, booking: Dict[str, Any], client_ip: Optio
 async def notify_booking(booking: Dict[str, Any], title: str, message: str, exclude_user: Optional[UUID]) -> None:
     try:
         from models.notification_model import NotificationCreate
-        from services.notification_service import create_notification
+        from services.notifications.notification_service import create_notification
         users = {booking["owner_user_id"], booking.get("booked_by_user_id")} - {None, str(exclude_user) if exclude_user else None}
         for uid in users:  # at most two recipients
             await create_notification(NotificationCreate(
@@ -1212,7 +1212,7 @@ async def pay_hold(user_id: UUID, booking_id: UUID, req: PayHoldRequest) -> Dict
     fresh_row = await fetch_one("SELECT * FROM duffel_bookings WHERE id=$1", booking_id)
     view, _ = await sync_booking_row(fresh_row, "app", user_id)
     try:
-        from services.audit_service import log_audit_event
+        from services.shared.audit_service import log_audit_event
         await log_audit_event("duffel_booking", booking_id, "pay_hold", user_id=user_id,
                               new_value={"amount": str(cur_total), "currency": view["total"]["currency"]})
     except Exception:
@@ -1333,7 +1333,7 @@ async def confirm_cancellation(user_id: UUID, booking_id: UUID, req: CancelConfi
     await _log_history(booking_id, "cancellation_confirmed" if ok else "cancellation_unverified", row["booking_status"],
                        user_id, {"refund": dm.money(canc["refund_amount"], canc["refund_currency"])})
     try:
-        from services.audit_service import log_audit_event
+        from services.shared.audit_service import log_audit_event
         await log_audit_event("duffel_booking", booking_id, "cancel", user_id=user_id, ip_address=client_ip,
                               new_value={"confirmed_cancelled": ok, "product": product,
                                          "refund": dm.money(canc["refund_amount"], canc["refund_currency"])})
@@ -1355,12 +1355,6 @@ async def _log_history(booking_id: UUID, event: str, status: str, actor: Optiona
 # ---------------------------------------------------------------------------
 # Traveler directory (portal users + Microsoft Graph profiles) for booking on behalf of a colleague
 # ---------------------------------------------------------------------------
-GRAPH_DIRECTORY_FIELDS = (
-    "id,displayName,givenName,surname,mail,userPrincipalName,jobTitle,department,companyName,officeLocation,"
-    "city,state,country,mobilePhone,businessPhones,accountEnabled,usageLocation,employeeId,preferredLanguage"
-)
-
-
 def _directory_entry(email: str) -> Dict[str, Any]:
     return {
         "portal_user_id": None, "object_id": None, "display_name": None, "given_name": None, "surname": None,
@@ -1399,10 +1393,11 @@ def merge_directory(portal_rows: List[Dict[str, Any]], graph_users: List[Dict[st
     return sorted(merged.values(), key=lambda x: ((x["display_name"] or x["email"]).lower()))
 
 
-async def search_directory(user_id: UUID, q: str) -> Dict[str, Any]:
+async def search_directory(user_id: UUID, q: str, graph_lookup: Optional[Any] = None) -> Dict[str, Any]:
     """
     People who can be booked for. Restricted to users allowed to book on behalf of others (DUFFEL_ADMIN: CREATE),
-    because it exposes directory data. Graph is best-effort: without tenant consent only portal users are returned.
+    because it exposes directory data. `graph_lookup` is an async callable (q) -> (graph users, note) supplied by the
+    router, so this feature never imports the Microsoft Graph feature; without it only portal users are returned.
     """
     if not await has_admin_action(user_id, "CREATE"):
         raise DuffelServiceError(403, "You are not permitted to browse the traveler directory", code="forbidden")
@@ -1416,26 +1411,7 @@ async def search_directory(user_id: UUID, q: str) -> Dict[str, Any]:
         ORDER BY full_name NULLS LAST, email LIMIT 50
         """, q)
     graph_users: List[Dict[str, Any]] = []
-    graph_note: Optional[str] = None
-    try:
-        import httpx
-        from services.graph_service import GRAPH_BASE_URL, get_app_only_token
-        token = await get_app_only_token()
-        if not token:
-            graph_note = "Microsoft Graph is unavailable (application permission not granted); showing portal users only."
-        else:
-            safe = q.replace('"', "").replace("'", "")
-            params: Dict[str, Any] = {"$select": GRAPH_DIRECTORY_FIELDS, "$top": 50}
-            headers = {"Authorization": f"Bearer {token}", "ConsistencyLevel": "eventual"}
-            if len(safe) >= 2:
-                params["$search"] = f'"displayName:{safe}" OR "mail:{safe}" OR "userPrincipalName:{safe}"'
-            async with httpx.AsyncClient(timeout=8.0) as http:
-                resp = await http.get(f"{GRAPH_BASE_URL}/users", params=params, headers=headers)
-            if resp.status_code == 200:
-                graph_users = resp.json().get("value", [])
-            else:
-                graph_note = f"Microsoft Graph returned {resp.status_code}; showing portal users only."
-    except Exception as exc:  # Graph is optional
-        logger.warning("Graph directory lookup failed: %s", type(exc).__name__)
-        graph_note = "Microsoft Graph could not be reached; showing portal users only."
+    graph_note: Optional[str] = "Microsoft Graph is not connected; showing portal users only."
+    if graph_lookup is not None:
+        graph_users, graph_note = await graph_lookup(q)
     return {"users": merge_directory([dict(r) for r in rows], graph_users), "graph_note": graph_note}

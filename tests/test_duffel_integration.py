@@ -22,10 +22,10 @@ os.environ.setdefault("JWT_SECRET", "x" * 40)
 from models.duffel_model import (  # noqa: E402
     BookRequest, CancelConfirmRequest, CarSearchCriteria, FlightSearchCriteria, StaySearchCriteria, Traveler,
 )
-from services import duffel_mapping as dm  # noqa: E402
-from services import duffel_service as svc  # noqa: E402
-from services import duffel_webhook_service as hooks  # noqa: E402
-from services.duffel_client import (  # noqa: E402
+from services.duffel import duffel_mapping as dm  # noqa: E402
+from services.duffel import duffel_service as svc  # noqa: E402
+from services.duffel import duffel_webhook_service as hooks  # noqa: E402
+from services.duffel.duffel_client import (  # noqa: E402
     DuffelAPIError, DuffelClient, DuffelConfig, DuffelConfigError, DuffelTimeoutError, validate_config,
     verify_webhook_signature,
 )
@@ -230,7 +230,7 @@ class TestClientAndConfig(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"data": {"ok": True}})
 
         c = DuffelClient(cfg(), transport=httpx.MockTransport(handler))
-        with patch("services.duffel_client.asyncio.sleep", new=AsyncMock()):
+        with patch("services.duffel.duffel_client.asyncio.sleep", new=AsyncMock()):
             out = await c.get("/places/suggestions", {"query": "lon"})
         self.assertEqual(out["data"]["ok"], True)
         self.assertEqual(len(calls), 2)  # GET retried
@@ -364,7 +364,7 @@ class ServiceTestCase(unittest.IsolatedAsyncioTestCase):
                           "total": {"amount": "233.79", "currency": "USD"}, "environment": "test",
                           "owner_user_id": str(self.user), "booked_by_user_id": str(self.user), "supplier_reference": "ABC"}))
         self.persist_mock = self.persist.start()
-        self.audit = patch("services.audit_service.log_audit_event", AsyncMock())
+        self.audit = patch("services.shared.audit_service.log_audit_event", AsyncMock())
         self.audit.start()
 
     def tearDown(self):

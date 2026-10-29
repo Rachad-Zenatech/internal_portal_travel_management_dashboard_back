@@ -17,8 +17,8 @@ from typing import Any, Dict, Optional
 from uuid import UUID
 
 from postgresql_db.database import fetch_all, fetch_one, fetch_val
-from services import duffel_service as svc
-from services.duffel_client import (
+from services.duffel import duffel_service as svc
+from services.duffel.duffel_client import (
     DuffelAPIError,
     DuffelTimeoutError,
     duffel_client,

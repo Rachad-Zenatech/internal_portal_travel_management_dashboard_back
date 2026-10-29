@@ -22,9 +22,10 @@ from models.duffel_model import (
     StaySearchCriteria,
     TripCreate,
 )
-from services import duffel_service as svc
-from services import duffel_webhook_service as hooks
-from services.auth_service import get_current_user_id_dependency
+from services.duffel import duffel_service as svc
+from services.duffel import duffel_webhook_service as hooks
+from services.microsoft_graph.graph_service import search_user_profiles
+from services.shared.auth_service import get_current_user_id_dependency
 
 logger = logging.getLogger("duffel_router")
 
@@ -163,7 +164,7 @@ async def trip_create(req: TripCreate, user_id: UUID = User):
 
 @router.get("/directory")
 async def directory(q: str = Query("", max_length=80), user_id: UUID = User):
-    return await _run(svc.search_directory(user_id, q))
+    return await _run(svc.search_directory(user_id, q, search_user_profiles))
 
 
 # --- admin / ops ---------------------------------------------------------------
