@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from datetime import datetime, timezone
 
 from postgresql_db.database import get_pool, fetch_all, fetch_one, execute
-from models.travel_model import (
+from models.travel.travel_model import (
     EventCreate, EventUpdate, AttendeeCreate,
     BudgetCreate, LineItemCreate, StipendCreate,
     SpecialCoverageCreate, DroneGearCreate, SpecialLuggageCreate,

@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from postgresql_db.database import fetch_all, fetch_one, execute, get_pool
 from services.travel.receipt_extractor import extract_receipt_data, ai_refine_receipt_data
 from services.travel.currency_service import get_country_currencies_catalog
-from models.travel_models import TravelReceiptCreate
+from models.travel.travel_models import TravelReceiptCreate
 from services.travel.travel_service import (
     get_all_budgets,
     get_budget_detail,

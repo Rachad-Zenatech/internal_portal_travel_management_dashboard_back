@@ -68,7 +68,7 @@ Events are persisted (unique `event_id`) before processing; duplicates are no-op
 out-of-order delivery is harmless; notifications are sent only after the update is saved. Processing failures return 500 so
 Duffel retries. No timestamp tolerance is enforced (Duffel documents none; retries last 72 h).
 
-## Data model (`postgresql_db/setup_duffel_schema.py`, applied at startup like the other `setup_*` modules)
+## Data model (`postgresql_db/schemas/setup_duffel_schema.py`, applied at startup like the other `setup_*` modules)
 
 `duffel_trips`, `duffel_trip_travelers`, `duffel_search_sessions`, `duffel_checkouts`, `duffel_bookings`,
 `duffel_booking_attempts`, `duffel_booking_status_history`, `duffel_cancellations`, `duffel_webhook_events`.

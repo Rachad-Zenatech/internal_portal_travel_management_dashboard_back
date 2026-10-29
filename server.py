@@ -80,33 +80,33 @@ async def lifespan(app: FastAPI):
         await create_pool()
         # Ensure schema tables exist
         try:
-            from postgresql_db.setup_travel_schema import setup as setup_travel_schema
+            from postgresql_db.schemas.setup_travel_schema import setup as setup_travel_schema
             await setup_travel_schema()
-            from postgresql_db.setup_executive_and_ai_schema import setup_executive_and_ai_schema
+            from postgresql_db.schemas.setup_executive_and_ai_schema import setup_executive_and_ai_schema
             await setup_executive_and_ai_schema()
-            from postgresql_db.setup_vehicle_library_schema import setup_vehicle_library_schema
+            from postgresql_db.schemas.setup_vehicle_library_schema import setup_vehicle_library_schema
             await setup_vehicle_library_schema()
-            from postgresql_db.setup_trip_schedule_schema import setup_trip_schedule_schema
+            from postgresql_db.schemas.setup_trip_schedule_schema import setup_trip_schedule_schema
             await setup_trip_schedule_schema()
-            from postgresql_db.setup_receipts_schema import setup_receipts_schema
+            from postgresql_db.schemas.setup_receipts_schema import setup_receipts_schema
             await setup_receipts_schema()
-            from postgresql_db.setup_flight_schema import setup as setup_flight_schema
+            from postgresql_db.schemas.setup_flight_schema import setup as setup_flight_schema
             await setup_flight_schema()
-            from postgresql_db.setup_navan_schema import setup_navan_schema
+            from postgresql_db.schemas.setup_navan_schema import setup_navan_schema
             await setup_navan_schema()
-            from postgresql_db.setup_duffel_schema import setup_duffel_schema
+            from postgresql_db.schemas.setup_duffel_schema import setup_duffel_schema
             await setup_duffel_schema()
-            from postgresql_db.notifications_schema import ensure_notifications_schema
+            from postgresql_db.schemas.notifications_schema import ensure_notifications_schema
             await ensure_notifications_schema()
         except Exception as schema_err:
             logger.warning(f"Schema verification note: {schema_err}")
         try:
-            from postgresql_db.setup_ai_observability_schema import setup as setup_ai_observability_schema
+            from postgresql_db.schemas.setup_ai_observability_schema import setup as setup_ai_observability_schema
             await setup_ai_observability_schema()
         except Exception as ai_err:
             logger.warning(f"AI observability schema setup note: {ai_err}")
         try:
-            from postgresql_db.setup_rls_security import ensure_rls_security
+            from postgresql_db.schemas.setup_rls_security import ensure_rls_security
             async with get_pool().acquire() as rls_conn:
                 await ensure_rls_security(rls_conn)
         except Exception as rls_err:
