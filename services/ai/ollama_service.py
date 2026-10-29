@@ -106,7 +106,7 @@ def resolve_airport_code(text: str) -> Optional[str]:
             return AIRPORT_MAPPING[w]
         if w not in ("THE", "AND", "FOR", "OUT", "NEW", "AIR", "BOT", "EAS", "CAD", "USD", "CAR", "DAY", "WHO", "CAN", "SEE", "GET", "TOP", "LOS"):
             try:
-                from services.airport_service import _RAW_AIRPORTS
+                from services.shared.airport_service import _RAW_AIRPORTS
                 if w in _RAW_AIRPORTS:
                     return w
             except Exception:

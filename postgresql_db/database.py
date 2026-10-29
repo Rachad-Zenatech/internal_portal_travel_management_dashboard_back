@@ -27,7 +27,7 @@ def _resolve_rls_identity(
     super_val = is_super_admin
     if uid_val is None or super_val is None:
         try:
-            from services.auth_service import (
+            from services.shared.auth_service import (
                 current_user_id_ctx,
                 current_user_is_super_admin_ctx,
             )

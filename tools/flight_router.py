@@ -13,10 +13,10 @@ from models.flight_model import (
     SaveFlightOptionRequest,
 )
 from postgresql_db.database import execute
-from services.airport_service import search_airports
-from services.auth_service import get_current_user_id_dependency
-from services.flight_collector_service import collector_service
-from services.flight_session_service import (
+from services.shared.airport_service import search_airports
+from services.shared.auth_service import get_current_user_id_dependency
+from services.flights.flight_collector_service import collector_service
+from services.flights.flight_session_service import (
     create_booking_session,
     get_booking_session,
     get_recent_sessions,

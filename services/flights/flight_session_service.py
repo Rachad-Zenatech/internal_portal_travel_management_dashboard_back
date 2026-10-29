@@ -15,7 +15,7 @@ from models.flight_model import (
 )
 from models.notification_model import NotificationResponse
 from postgresql_db.database import execute, fetch_all, fetch_one
-from services.notification_service import broadcaster
+from services.notifications.notification_service import broadcaster
 
 logger = logging.getLogger("flight_session_service")
 

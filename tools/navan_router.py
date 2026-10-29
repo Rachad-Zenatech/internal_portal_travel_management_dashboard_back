@@ -10,7 +10,7 @@ from fastapi import APIRouter, Query, HTTPException, status
 from pydantic import BaseModel
 
 from postgresql_db.database import fetch_all, fetch_one
-from services.navan_service import (
+from services.navan.navan_service import (
     get_navan_connection_status,
     sync_navan_to_database,
     fetch_navan_bookings_live,
@@ -18,7 +18,7 @@ from services.navan_service import (
     sync_navan_user_directory,
     fetch_navan_users_api,
 )
-from services.navan_client import navan_client, get_group_events
+from services.navan.navan_client import navan_client, get_group_events
 
 logger = logging.getLogger(__name__)
 

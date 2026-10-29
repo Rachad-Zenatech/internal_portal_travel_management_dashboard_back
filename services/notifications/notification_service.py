@@ -30,7 +30,7 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
         RETURNING *
     """
     # System-generated: the recipient is usually another user, so insert (and RETURNING) outside the caller's RLS identity
-    from services.auth_service import current_user_id_ctx
+    from services.shared.auth_service import current_user_id_ctx
     ctx_token = current_user_id_ctx.set(None)
     try:
         row = await execute(
@@ -61,7 +61,7 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
 
     # Publish notification event to MQTT bus for ecosystem integration
     try:
-        from services.mqtt_presence import publish_travel_event
+        from services.notifications.mqtt_presence import publish_travel_event
         publish_travel_event(
             f"travel/notifications/{data.user_id}",
             {
@@ -82,7 +82,7 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
 
     # Publish persistent notification event to RabbitMQ events exchange
     try:
-        from services.rabbitmq_service import rabbitmq_manager
+        from services.notifications.rabbitmq_service import rabbitmq_manager
         asyncio.create_task(
             rabbitmq_manager.publish_travel_event(
                 "notification.created",
@@ -105,7 +105,7 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
 
     # Publish cross-application event to CEO Dashboard (mirroring Admin)
     try:
-        from services.ceo_event_publisher import publish_ceo_event
+        from services.notifications.ceo_event_publisher import publish_ceo_event
         publish_ceo_event(
             event_type="travel.notification.created",
             source="travel",
@@ -145,7 +145,7 @@ def broadcast_workflow_sync(entity_type: str = "PurchaseRequest", entity_id: str
     broadcaster.broadcast(sync_event)
 
     try:
-        from services.mqtt_presence import publish_travel_event
+        from services.notifications.mqtt_presence import publish_travel_event
         publish_travel_event(
             "travel/workflow-sync",
             {
@@ -158,7 +158,7 @@ def broadcast_workflow_sync(entity_type: str = "PurchaseRequest", entity_id: str
         pass
 
     try:
-        from services.rabbitmq_service import rabbitmq_manager
+        from services.notifications.rabbitmq_service import rabbitmq_manager
         asyncio.create_task(
             rabbitmq_manager.publish_travel_event(
                 "workflow.sync",
@@ -173,7 +173,7 @@ def broadcast_workflow_sync(entity_type: str = "PurchaseRequest", entity_id: str
         pass
 
     try:
-        from services.ceo_event_publisher import publish_ceo_event
+        from services.notifications.ceo_event_publisher import publish_ceo_event
         publish_ceo_event(
             event_type="travel.workflow.sync",
             source="travel",

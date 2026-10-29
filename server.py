@@ -27,14 +27,14 @@ from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from postgresql_db.database import close_pool, create_pool, fetch_one, get_pool
-from services.logging_service import (
+from services.shared.logging_service import (
     asyncio_exception_handler,
     configure_logging,
     log_background_task_result,
     request_id_ctx,
 )
-from services.cache_service import start_cache_invalidation_listener
-from services.auth_service import (
+from services.shared.cache_service import start_cache_invalidation_listener
+from services.shared.auth_service import (
     current_user_id_ctx,
     get_current_user_id_dependency,
 )
@@ -54,8 +54,8 @@ from tools.navan_router import router as navan_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, sync_mcp_tools_to_vector_db
-from services import ai_observability, assistant_chat_service
-from services.graph_sync_job import graph_sync_loop
+from services.ai import ai_observability, assistant_chat_service
+from services.microsoft_graph.graph_sync_job import graph_sync_loop
 
 configure_logging()
 logger = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ async def lifespan(app: FastAPI):
     background_tasks = []
 
     # 0. Initial Navan sync in background task
-    from services.navan_service import sync_navan_to_database
+    from services.navan.navan_service import sync_navan_to_database
     navan_task = asyncio.create_task(sync_navan_to_database(), name="navan-sync")
     navan_task.add_done_callback(
         partial(log_background_task_result, task_name="navan-sync")
@@ -158,8 +158,8 @@ async def lifespan(app: FastAPI):
     mqtt_enabled = os.getenv("MQTT_ENABLED", "false").lower() in ("true", "1", "yes")
     travel_presence_instance = None
     if mqtt_enabled:
-        from services import mqtt_presence as mqtt_module
-        from services.mqtt_presence import MqttServicePresence
+        from services.notifications import mqtt_presence as mqtt_module
+        from services.notifications.mqtt_presence import MqttServicePresence
         travel_presence_instance = MqttServicePresence(
             service_name=os.getenv("SERVICE_NAME", "travel"),
             instance_id=os.getenv("SERVICE_INSTANCE_ID", "travel-01"),
@@ -175,7 +175,7 @@ async def lifespan(app: FastAPI):
     # 5. Initialize RabbitMQ Manager (Cross-Service Asynchronous Messaging)
     rabbitmq_enabled = os.getenv("RABBITMQ_ENABLED", "false").lower() in ("true", "1", "yes")
     if rabbitmq_enabled:
-        from services.rabbitmq_service import rabbitmq_manager
+        from services.notifications.rabbitmq_service import rabbitmq_manager
         await rabbitmq_manager.connect()
     else:
         logger.info(
@@ -264,7 +264,7 @@ async def ai_chat(req: ChatRequest, user_id: UUID = Depends(get_current_user_id)
         )
     if not prepared.blocked and prepared.cached_answer is None:
         # Counts toward the daily AI limits (429 with when it frees up).
-        from services import ai_usage_service
+        from services.ai import ai_usage_service
         await ai_usage_service.reserve("CHAT", user_id)
     try:
         async def stream_generator():
@@ -371,7 +371,7 @@ app.include_router(navan_router)
 @app.get("/api/navan/all-trips")
 @app.get("/api/navan/trips-events")
 async def navan_all_trips_proxy():
-    from services.navan_service import get_all_trips_grouped
+    from services.navan.navan_service import get_all_trips_grouped
     return await get_all_trips_grouped()
 
 
@@ -421,7 +421,7 @@ def _session_identity(request: Request) -> Optional[str]:
     if auth_header[:7].lower() == "bearer ":
         token = auth_header[7:].strip()
     if not token:
-        from services.auth_service import AUTH_COOKIE_NAME
+        from services.shared.auth_service import AUTH_COOKIE_NAME
         token = request.cookies.get(AUTH_COOKIE_NAME, "") or request.cookies.get("zenatech_access_token", "")
     if not token:
         return None

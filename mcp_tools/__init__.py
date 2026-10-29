@@ -6,7 +6,7 @@
 #
 # The same tools serve two callers, with the same RBAC check, tracing and output
 # redaction: MCP clients (mcp_tools.middleware) and the assistant chat through
-# Gemini function calling (services.assistant_chat_service, via run_tool).
+# Gemini function calling (services.ai.assistant_chat_service, via run_tool).
 import os
 import re
 import inspect
@@ -24,9 +24,9 @@ from fastmcp.prompts import Prompt
 
 from mcp_tools.prompts import ALL_PROMPTS
 from mcp_tools.permissions import list_my_accessible_tools_tool
-from services.auth_service import current_user_id_ctx, user_can_use_mcp_tool, get_my_permissions
-from services.ai_guardrails import redact_pii
-from services.ai_observability import span
+from services.shared.auth_service import current_user_id_ctx, user_can_use_mcp_tool, get_my_permissions
+from services.ai.ai_guardrails import redact_pii
+from services.ai.ai_observability import span
 
 load_dotenv()
 logger = logging.getLogger(__name__)
@@ -98,7 +98,7 @@ async def generate_with_fallback(contents, config):
 
     logger.warning("Gemini models exhausted or no quota. Switching to llama4:latest fallback in MCP tools.")
     try:
-        from services.gemini_service import generate_with_llama4
+        from services.ai.gemini_service import generate_with_llama4
         sys_inst = getattr(config, "system_instruction", None) if config else None
         return await generate_with_llama4(contents=contents, system_instruction=sys_inst)
     except Exception as ollama_err:
@@ -129,7 +129,7 @@ async def generate_stream_with_fallback(contents, config):
 
     logger.warning("Gemini streaming failed or no quota. Switching to llama4:latest stream fallback.")
     try:
-        from services.gemini_service import stream_with_llama4
+        from services.ai.gemini_service import stream_with_llama4
         sys_inst = getattr(config, "system_instruction", None) if config else None
         async for chunk in stream_with_llama4(contents=contents, system_instruction=sys_inst):
             # Create dummy chunk candidate compatible with consumer

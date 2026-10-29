@@ -15,14 +15,14 @@ from uuid import UUID, uuid4
 
 import httpx
 from postgresql_db.database import get_pool
-from services.navan_client import (
+from services.navan.navan_client import (
     NavanConfig,
     NavanClient,
     navan_client,
     get_group_events,
     _extract_attendees_from_booking,
 )
-from services.airport_service import clean_car_location
+from services.shared.airport_service import clean_car_location
 
 logger = logging.getLogger(__name__)
 
