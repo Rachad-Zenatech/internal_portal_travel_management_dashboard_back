@@ -51,6 +51,7 @@ from tools.graph_router import router as graph_router
 from tools.travel_router import router as travel_router
 from tools.flight_router import router as flight_router
 from tools.navan_router import router as navan_router
+from tools.duffel_router import router as duffel_router, webhook_router as duffel_webhook_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, ask_gemini, ask_gemini_stream, sync_mcp_tools_to_vector_db
@@ -92,6 +93,8 @@ async def lifespan(app: FastAPI):
             await setup_flight_schema()
             from postgresql_db.setup_navan_schema import setup_navan_schema
             await setup_navan_schema()
+            from postgresql_db.setup_duffel_schema import setup_duffel_schema
+            await setup_duffel_schema()
             from postgresql_db.notifications_schema import ensure_notifications_schema
             await ensure_notifications_schema()
         except Exception as schema_err:
@@ -115,6 +118,14 @@ async def lifespan(app: FastAPI):
         partial(log_background_task_result, task_name="navan-sync")
     )
     background_tasks.append(navan_task)
+
+    # 0b. Duffel reconciliation job (unknown booking outcomes, stale bookings, webhook retries, retention purge)
+    from services.duffel_webhook_service import reconcile_loop as duffel_reconcile_loop
+    duffel_task = asyncio.create_task(duffel_reconcile_loop(), name="duffel-reconcile")
+    duffel_task.add_done_callback(
+        partial(log_background_task_result, task_name="duffel-reconcile")
+    )
+    background_tasks.append(duffel_task)
 
     # 1. Start distributed cache invalidation listener (LISTEN/NOTIFY)
     cache_task = asyncio.create_task(start_cache_invalidation_listener(), name="cache-listener")
@@ -330,6 +341,8 @@ app.include_router(graph_router, prefix="/api", tags=["Microsoft Graph"], depend
 app.include_router(travel_router)
 app.include_router(flight_router)
 app.include_router(navan_router)
+app.include_router(duffel_router)
+app.include_router(duffel_webhook_router)
 
 @app.get("/api/travel/all-trips")
 @app.get("/api/travel/trips-events")

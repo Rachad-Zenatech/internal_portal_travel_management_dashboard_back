@@ -818,6 +818,58 @@ async def list_stipends():
     return await get_all_stipends()
 
 
+@router.get("/stipends/events")
+async def list_stipend_events():
+    """Events with their attendee rosters and any stipend already assigned to each attendee."""
+    events = await fetch_all("""
+        SELECT id, title, location, start_date, end_date, status
+        FROM travel_events
+        ORDER BY start_date DESC
+    """)
+    if not events:
+        return {"total": 0, "events": []}
+    event_ids = [e["id"] for e in events]
+    attendees = await fetch_all("""
+        SELECT event_id, id, attendee_name, attendee_email, role_in_event
+        FROM event_attendees
+        WHERE event_id = ANY($1::uuid[])
+        ORDER BY attendee_name ASC
+    """, event_ids)
+    stipends = await fetch_all("""
+        SELECT id, event_id, recipient_email, daily_rate, total_days, total_amount, currency, status
+        FROM traveler_stipends
+        WHERE event_id = ANY($1::uuid[])
+    """, event_ids)
+    stipend_by_key = {(s["event_id"], (s["recipient_email"] or "").lower()): s for s in stipends}
+    rosters: dict = {}
+    for a in attendees:
+        s = stipend_by_key.get((a["event_id"], (a["attendee_email"] or "").lower()))
+        rosters.setdefault(a["event_id"], []).append({
+            "attendee_id": str(a["id"]),
+            "name": a["attendee_name"],
+            "email": a["attendee_email"],
+            "role": a["role_in_event"],
+            "stipend": {
+                "id": str(s["id"]),
+                "daily_rate": float(s["daily_rate"]),
+                "total_days": s["total_days"],
+                "total_amount": float(s["total_amount"]),
+                "currency": s["currency"],
+                "status": s["status"],
+            } if s else None,
+        })
+    results = [{
+        "id": str(e["id"]),
+        "title": e["title"],
+        "location": e["location"],
+        "start_date": e["start_date"].isoformat() if e["start_date"] else None,
+        "end_date": e["end_date"].isoformat() if e["end_date"] else None,
+        "status": e["status"],
+        "roster": rosters.get(e["id"], []),
+    } for e in events]
+    return {"total": len(results), "events": results}
+
+
 @router.post("/stipends", status_code=status.HTTP_201_CREATED)
 @router.post("/stipends/custom", status_code=status.HTTP_201_CREATED)
 async def make_stipend(payload: StipendCreate):
