@@ -23,6 +23,7 @@ from services.navan.navan_client import (
     _extract_attendees_from_booking,
 )
 from services.shared.airport_service import clean_car_location
+from services.navan.acriss_mapping import resolve_acriss_vehicle
 
 logger = logging.getLogger(__name__)
 
@@ -578,6 +579,17 @@ def _event_attendees(bookings: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return list(people.values())
 
 
+# Typical seats for Navan carType classes; anything unlisted is a 5-seat car
+_CAR_TYPE_SEATS = {
+    "MINI": 4,
+    "ECONOMY": 4,
+    "MINI_VAN": 7,
+    "LARGE_SUV": 7,
+    "PREMIUM_SUV": 7,
+    "PASSENGER_VAN": 12,
+}
+
+
 def _parse_car_attributes(b: Dict[str, Any]) -> Dict[str, Any]:
     conf_num = (
         b.get("confirmationNumber")
@@ -593,26 +605,17 @@ def _parse_car_attributes(b: Dict[str, Any]) -> Dict[str, Any]:
     is_cancelled = status in ("CANCELED", "CANCELLED", "VOIDED")
     is_unpaid = (base_charge <= 0.0) or is_cancelled or (payment_status in ("UNPAID", "PENDING", "FAILED"))
 
-    if conf_num and is_unpaid:
-        msg = "Payment Not Made - No Car Information yet"
-        return {
-            "rental_company": msg,
-            "category": msg,
-            "make": None,
-            "model": None,
-            "vehicle_name": None,
-            "car_description": None,
-            "seats": 0,
-            "bags": 0,
-            "mileage": "N/A",
-            "is_unpaid": True,
-        }
+    raw_vendor = (b.get("rentalCompanyName") or b.get("vendor") or "").strip()
+    if not raw_vendor or raw_vendor in ("No Vehicles information", "Payment Not Made - No Car Information yet"):
+        segments = b.get("segments") if isinstance(b.get("segments"), list) else []
+        if segments and isinstance(segments[0], dict):
+            raw_vendor = (segments[0].get("providerName") or "").strip()
+    vendor = raw_vendor or "Rental Car Provider"
 
-    vendor = (b.get("rentalCompanyName") or b.get("vendor") or "").strip() or "No Vehicles information"
     car_type = (b.get("carType") or "").strip()
-    category = car_type or "No Vehicles information"
+    acriss = resolve_acriss_vehicle(vendor, car_type)
 
-    # Zero car model and car description mapping
+    # Respect booking-specified passenger or bag counts if explicitly higher
     seats_val = b.get("numPassengers") or b.get("seats")
     if seats_val is None:
         p_raw = b.get("passengers")
@@ -621,30 +624,34 @@ def _parse_car_attributes(b: Dict[str, Any]) -> Dict[str, Any]:
         elif isinstance(p_raw, (int, float)):
             seats_val = int(p_raw)
     try:
-        seats_int = int(seats_val) if seats_val is not None else 1
+        seats_int = max(acriss["seats"], int(seats_val)) if seats_val is not None else acriss["seats"]
     except (ValueError, TypeError):
-        seats_int = 1
+        seats_int = acriss["seats"]
 
     bags_val = b.get("numBags") or b.get("bags")
     if isinstance(bags_val, list):
         bags_val = len(bags_val)
     try:
-        bags_int = int(bags_val) if bags_val is not None else 1
+        bags_int = max(acriss["bags"], int(bags_val)) if bags_val is not None else acriss["bags"]
     except (ValueError, TypeError):
-        bags_int = 1
+        bags_int = acriss["bags"]
 
     return {
         "rental_company": vendor,
-        "category": category,
-        "make": None,
-        "model": None,
-        "vehicle_name": None,
-        "car_description": None,
+        "category": acriss["vehicle_class"],
+        "acriss_code": acriss["acriss_code"],
+        "make": acriss["make"],
+        "model": acriss["model"],
+        "vehicle_name": acriss["vehicle_name"],
+        "car_description": f"{acriss['acriss_code']} - {acriss['vehicle_class']}",
         "seats": seats_int,
         "bags": bags_int,
+        "cargo_cases": acriss["cargo_cases"],
+        "seat_layout": acriss["seat_layout"],
         "mileage": b.get("mileage") or "Unlimited",
-        "car_image_url": b.get("carImageUrl"),
-        "is_unpaid": False,
+        "car_image_url": b.get("carImageUrl") or b.get("rentalCompanyLogoUrl"),
+        "is_unpaid": is_unpaid,
+        "booking_status": status or ("CANCELED" if is_cancelled else "CONFIRMED"),
     }
 
 
@@ -892,15 +899,14 @@ async def sync_navan_to_database(
                 if b_type == "CAR":
                     car_attrs = _parse_car_attributes(b)
                     rental_company_name = car_attrs["rental_company"]
-                    car_description = None
-                    vehicle_name = None
-                    car_make = None
-                    car_model = None
+                    car_description = car_attrs.get("car_description")
+                    vehicle_name = car_attrs.get("vehicle_name")
+                    car_make = car_attrs.get("make")
+                    car_model = car_attrs.get("model")
                     passengers_count = car_attrs.get("seats")
                     bags_count = car_attrs.get("bags")
                     mileage_val = car_attrs.get("mileage")
-                    if car_attrs.get("is_unpaid"):
-                        vendor = "Payment Not Made - No Car Information yet"
+                    vendor = rental_company_name
                 else:
                     rental_company_name = None
                     car_description = None
@@ -1074,16 +1080,19 @@ async def sync_navan_to_database(
 
                 # If this is a CAR booking associated with an event, synchronize into travel_vehicles!
                 if b_type == "CAR" and matched_event_id:
-                    v_name = "No Vehicles information"
-                    v_agency = rental_company_name or "No Vehicles information"
-                    v_class = car_attrs.get("category") or "No Vehicles information"
-                    v_make = None
-                    v_model = None
-                    v_seats = car_attrs.get("seats")
-                    v_bags = car_attrs.get("bags")
-                    v_seats_capacity = int(v_seats) if v_seats is not None else 0
-                    v_bags_capacity = int(v_bags) if v_bags is not None else 0
+                    v_agency = rental_company_name or car_attrs.get("rental_company") or "Car Rental Agency"
+                    v_class = car_attrs.get("category") or "Standard Sedan"
+                    v_name = car_attrs.get("vehicle_name") or f"{v_agency} · {v_class}"
+                    v_make = car_attrs.get("make")
+                    v_model = car_attrs.get("model")
+                    v_seats_capacity = car_attrs.get("seats") or 5
+                    v_bags_capacity = car_attrs.get("cargo_cases") or car_attrs.get("bags") or 3
+                    v_layout = json.dumps(car_attrs.get("seat_layout") or [])
+                    v_desc = car_attrs.get("car_description") or f"{v_class}"
                     v_rate = round(usd_grand_total / max(1, (end_dt - start_dt).days if (start_dt and end_dt) else 3), 2) if usd_grand_total > 0 else 0.0
+                    unpaid_flag = car_attrs.get("is_unpaid", False)
+                    note_extra = " [Payment Pending / Direct Bill]" if (unpaid_flag and status != "CANCELED") else ""
+                    v_note = f"Navan Car Rental Booking ({conf_num}) for {t_name}{note_extra}"
 
                     # Check if vehicle record already exists for this confirmation number or booking ID
                     existing_v_id = await conn.fetchval(
@@ -1097,36 +1106,38 @@ async def sync_navan_to_database(
                                 rental_company_logo_url, vehicle_class, car_description, car_image_url,
                                 pickup_time, drop_off_time, departure_address, arrival_address,
                                 passengers, bags, seating_capacity, cargo_cases_capacity, mileage,
-                                confirmation_number, confirmation_code, daily_rate_usd, total_cost_usd,
+                                seat_layout, confirmation_number, confirmation_code, daily_rate_usd, total_cost_usd,
                                 amount, currency, assigned_event_id, assigned_driver, status,
                                 traveler_name, traveler_email, booking_id, booking_status, employee_id,
                                 raw_navan_data, notes
                             ) VALUES (
-                                $1, $2, $3, 2026, $4, $4, $5, $6, $6, $7, $8, $9, $10, $11,
-                                $12, $13, $14, $15, $16, $17, $17, $18, $19, $19, 'USD',
-                                $20, $21, 'active_on_road', $21, $22, $23, $24, $25, $26, $27
+                                $1, $2, $3, 2026, $4, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                                $13, $14, $15, $16, $17, $18::jsonb, $19, $19, $20, $21,
+                                $21, 'USD', $22, $23, 'active_on_road', $23, $24, $25, $26, $27, $28, $29
                             )
-                        """, v_name, v_make, v_model, v_agency, car_image_url, v_class, car_image_url,
+                        """, v_name, v_make, v_model, v_agency, car_image_url, v_class, v_desc, car_image_url,
                              pickup_time, drop_off_time, dep_address, arr_address,
-                             v_seats, v_bags, v_seats_capacity, v_bags_capacity, mileage_val or "Unlimited", conf_num, v_rate, usd_grand_total,
+                             v_seats_capacity, v_bags_capacity, v_seats_capacity, v_bags_capacity, mileage_val or "Unlimited",
+                             v_layout, conf_num, v_rate, usd_grand_total,
                              matched_event_id, t_name, t_email, booking_id, status, employee_id,
-                             json.dumps(b), f"Navan Car Rental Booking ({conf_num}) for {t_name}")
+                             json.dumps(b), v_note)
                     else:
                         await conn.execute("""
                             UPDATE travel_vehicles SET
                                 vehicle_name = $1, make = $2, model = $3, rental_agency = $4, rental_company_name = $4,
-                                vehicle_class = $5, car_description = $5, pickup_time = $6,
-                                drop_off_time = $7, departure_address = $8, arrival_address = $9,
-                                passengers = $10, bags = $11, seating_capacity = $12, cargo_cases_capacity = $13,
-                                confirmation_number = $14, confirmation_code = $14, total_cost_usd = $15,
-                                amount = $15, assigned_event_id = $16, assigned_driver = $17,
-                                traveler_name = $17, traveler_email = $18, booking_id = $19,
-                                booking_status = $20, employee_id = $21, raw_navan_data = $22,
-                                updated_at = NOW()
-                            WHERE id = $23
-                        """, v_name, v_make, v_model, v_agency, v_class, pickup_time, drop_off_time, dep_address, arr_address,
-                             v_seats, v_bags, v_seats_capacity, v_bags_capacity, conf_num, usd_grand_total, matched_event_id, t_name, t_email,
-                             booking_id, status, employee_id, json.dumps(b), existing_v_id)
+                                vehicle_class = $5, car_description = $6, pickup_time = $7,
+                                drop_off_time = $8, departure_address = $9, arrival_address = $10,
+                                passengers = $11, bags = $12, seating_capacity = $13, cargo_cases_capacity = $14,
+                                seat_layout = $15::jsonb, confirmation_number = $16, confirmation_code = $16,
+                                total_cost_usd = $17, amount = $17, assigned_event_id = $18, assigned_driver = $19,
+                                traveler_name = $19, traveler_email = $20, booking_id = $21,
+                                booking_status = $22, employee_id = $23, raw_navan_data = $24,
+                                notes = $25, updated_at = NOW()
+                            WHERE id = $26
+                        """, v_name, v_make, v_model, v_agency, v_class, v_desc, pickup_time, drop_off_time, dep_address, arr_address,
+                             v_seats_capacity, v_bags_capacity, v_seats_capacity, v_bags_capacity, v_layout,
+                             conf_num, usd_grand_total, matched_event_id, t_name, t_email,
+                             booking_id, status, employee_id, json.dumps(b), v_note, existing_v_id)
 
                 nav_ref = f"NAV-{booking_id}"
                 dep_date = start_dt or datetime.now(timezone.utc)
@@ -1693,14 +1704,14 @@ def parse_flight_legs(raw_b: Dict[str, Any], r: Dict[str, Any], b_amount: float)
 # ---------------------------------------------------------------------------
 # 7. All Trips Grouped by Event Name Service
 # ---------------------------------------------------------------------------
-async def get_all_trips_grouped() -> List[Dict[str, Any]]:
+async def get_all_trips_grouped(visible_event_ids: Optional[List[UUID]] = None) -> List[Dict[str, Any]]:
     """
     Fetches all bookings and groups them by Event Name with itemized users,
     spend, dates, and bookings for the All Trips accordion view.
     """
     pool = get_pool()
     async with pool.acquire() as conn:
-        rows = await conn.fetch("""
+        booking_sql = """
             SELECT uuid, booking_id, booking_type, booking_status, trip_name, event_name,
                    traveler_name, traveler_email, vendor, origin, destination,
                    start_date, end_date, grand_total, usd_grand_total,
@@ -1710,8 +1721,18 @@ async def get_all_trips_grouped() -> List[Dict[str, Any]]:
                    departure_airport_code, arrival_airport_code, pickup_time, drop_off_time,
                    departure_address, arrival_address, raw_data, trip_uuid
             FROM navan_bookings
-            ORDER BY start_date DESC NULLS LAST
-        """)
+        """
+        booking_params = []
+        if visible_event_ids is not None:
+            booking_sql += """
+                WHERE LOWER(traveler_email) IN (
+                    SELECT LOWER(attendee_email) FROM event_attendees
+                    WHERE event_id = ANY($1::uuid[])
+                )
+            """
+            booking_params.append(visible_event_ids)
+        booking_sql += " ORDER BY start_date DESC NULLS LAST"
+        rows = await conn.fetch(booking_sql, *booking_params)
 
         groups: Dict[str, Dict[str, Any]] = {}
         for r in rows:
@@ -1858,18 +1879,21 @@ async def get_all_trips_grouped() -> List[Dict[str, Any]]:
                         if isinstance(cf, dict) and cf.get("name") == "car_booking_uuid":
                             car_uuid = cf.get("value")
 
-            if is_unpaid_car:
-                unpaid_msg = "Payment Not Made - No Car Information yet"
-                car_rental_co = unpaid_msg
-                car_veh_name = unpaid_msg
-                car_desc = unpaid_msg
-                vendor_val = unpaid_msg
-            elif is_car or b_type == "CAR":
-                car_rental_co = r.get("rental_company_name") or r.get("vendor") or "No Vehicles information"
-                car_cat = raw_b.get("carType") or r.get("category") or "Full-Size"
-                car_veh_name = None
-                car_desc = None
-                vendor_val = r.get("vendor") or car_rental_co
+            if is_car or b_type == "CAR":
+                car_vendor = (r.get("rental_company_name") or r.get("vendor") or raw_b.get("rentalCompanyName") or raw_b.get("vendor") or "").strip()
+                if not car_vendor or car_vendor in ("No Vehicles information", "Payment Not Made - No Car Information yet"):
+                    segs = raw_b.get("segments") if isinstance(raw_b.get("segments"), list) else []
+                    if segs and isinstance(segs[0], dict):
+                        car_vendor = (segs[0].get("providerName") or "").strip()
+                car_vendor = car_vendor or "Rental Car Provider"
+                car_cat_raw = raw_b.get("carType") or r.get("car_type") or "STANDARD"
+                car_res = resolve_acriss_vehicle(car_vendor, car_cat_raw)
+
+                car_rental_co = car_vendor
+                car_veh_name = r.get("vehicle_name") or car_res["vehicle_name"]
+                car_desc = r.get("car_description") or f"{car_res['acriss_code']} - {car_res['vehicle_class']}"
+                car_cat = car_res["vehicle_class"]
+                vendor_val = car_vendor
             else:
                 car_rental_co = None
                 car_veh_name = None
@@ -1920,11 +1944,16 @@ async def get_all_trips_grouped() -> List[Dict[str, Any]]:
             })
 
         # Also include events from travel_events that have no bookings yet
-        event_rows = await conn.fetch("""
+        event_sql = """
             SELECT id, title, location, start_date, end_date, status
             FROM travel_events
-            ORDER BY start_date DESC NULLS LAST
-        """)
+        """
+        event_params = []
+        if visible_event_ids is not None:
+            event_sql += " WHERE id = ANY($1::uuid[])"
+            event_params.append(visible_event_ids)
+        event_sql += " ORDER BY start_date DESC NULLS LAST"
+        event_rows = await conn.fetch(event_sql, *event_params)
 
         existing_keys = {k.lower().strip(): k for k in groups.keys()}
 

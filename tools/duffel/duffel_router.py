@@ -11,7 +11,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from models.duffel_model import (
+from models.duffel.duffel_model import (
     BookRequest,
     CancelConfirmRequest,
     CarSearchCriteria,

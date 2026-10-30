@@ -9,7 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from models.sabre_model import CancelSabreBooking, CreateSabreBooking, SabreFlightSearch
+from models.sabre.sabre_model import CancelSabreBooking, CreateSabreBooking, SabreFlightSearch
 from services.sabre import sabre_service as svc
 from services.shared.airport_service import search_airports
 from services.shared.auth_service import get_current_user_id_dependency

@@ -19,7 +19,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
-from models.duffel_model import (
+from models.duffel.duffel_model import (
     BookRequest,
     CancelConfirmRequest,
     CarSearchCriteria,
@@ -927,7 +927,7 @@ async def _after_create(user_id: UUID, booking: Dict[str, Any], client_ip: Optio
 
 async def notify_booking(booking: Dict[str, Any], title: str, message: str, exclude_user: Optional[UUID]) -> None:
     try:
-        from models.notification_model import NotificationCreate
+        from models.notifications.notification_model import NotificationCreate
         from services.notifications.notification_service import create_notification
         users = {booking["owner_user_id"], booking.get("booked_by_user_id")} - {None, str(exclude_user) if exclude_user else None}
         for uid in users:  # at most two recipients

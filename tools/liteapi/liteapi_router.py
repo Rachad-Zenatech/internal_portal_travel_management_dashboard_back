@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from models.liteapi_model import BookRequest, CancelRequest, HotelSearchCriteria, PrebookRequest
+from models.liteapi.liteapi_model import BookRequest, CancelRequest, HotelSearchCriteria, PrebookRequest
 from services.liteapi import liteapi_service as svc
 from services.liteapi import liteapi_webhook_service as hooks
 from services.microsoft_graph.graph_service import search_user_profiles

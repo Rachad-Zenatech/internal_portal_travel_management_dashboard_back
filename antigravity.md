@@ -7,12 +7,27 @@ Use these rules when changing the enterprise backend or its internal portal.
 
 ```text
 server.py             # FastAPI app: startup/shutdown, middleware, router registration
-tools/                # HTTP routers (FastAPI APIRouter), one file per feature
-services/             # Business logic, grouped by feature (below)
+tools/                # HTTP routers (FastAPI APIRouter), grouped by feature
+  shared/             # Auth, roles and permissions, logs, health/observability and search
+    auth_router.py, log_router.py, observability.py
+    rbac_router.py, search.py
+  notifications/      # Notifications and messaging (SSE, RabbitMQ, MQTT, cross-portal events)
+    notification_router.py, notification_ws_router.py
+  duffel/             # Duffel flight search and booking
+    duffel_router.py
+  flights/            # Flight tracking sessions and flight data collection
+    flight_router.py
+  microsoft_graph/    # Microsoft Graph (Entra users/org) client and background sync
+    graph_router.py
+  navan/              # Navan booking API client and trip/expense sync
+    navan_router.py
+  travel/             # Travel requests, receipts, stipends, vehicles, calendar, visibility
+    travel_router.py
+services/             # Business logic, grouped by feature
   shared/             # Used by several features: auth, RBAC, caching, logging, audit, security
     airport_service.py, audit_service.py, auth_service.py
     cache_service.py, logging_service.py, rbac_service.py
-    service_security_policy.py, system_log_service.py
+    service_security_policy.py, system_log_service.py, vehicle_specs_library.py
   ai/                 # Gemini clients, assistant chat, guardrails, tracing, semantic cache, usage limits
     ai_guardrails.py, ai_observability.py, ai_usage_service.py
     assistant_chat_service.py, gemini_service.py, model_router.py
@@ -20,17 +35,40 @@ services/             # Business logic, grouped by feature (below)
   notifications/      # Notifications and messaging (SSE, RabbitMQ, MQTT, cross-portal events)
     ceo_event_publisher.py, mqtt_presence.py, notification_service.py
     rabbitmq_service.py
+  duffel/             # Duffel flight search and booking
+    duffel_client.py, duffel_mapping.py, duffel_service.py
+    duffel_webhook_service.py
   flights/            # Flight tracking sessions and flight data collection
     flight_collector_service.py, flight_session_service.py
   microsoft_graph/    # Microsoft Graph (Entra users/org) client and background sync
     graph_service.py, graph_sync_job.py
   navan/              # Navan booking API client and trip/expense sync
-    navan_client.py, navan_service.py
-  travel/             # Travel requests, receipts (OCR/AI extraction), currencies
-    currency_service.py, receipt_extractor.py, travel_service.py
-models/               # Pydantic request/response models
-postgresql_db/        # database.py (asyncpg pool) and setup_*_schema.py table scripts
-mcp_tools/            # MCP tools and prompts (also used by the AI assistant via run_tool)
+    acriss_mapping.py, navan_client.py, navan_service.py
+  travel/             # Travel requests, receipts, stipends, vehicles, calendar, visibility
+    currency_service.py, geocode_service.py, receipt_extractor.py
+    travel_service.py, visibility_service.py
+models/               # Pydantic request/response models, grouped by feature
+  shared/             # Used by several features: users, roles, permissions, common types
+    rbac_model.py
+  notifications/      # Notifications and messaging (SSE, RabbitMQ, MQTT, cross-portal events)
+    notification_model.py
+  duffel/             # Duffel flight search and booking
+    duffel_model.py
+  flights/            # Flight tracking sessions and flight data collection
+    flight_model.py
+  travel/             # Travel requests, receipts, stipends, vehicles, calendar, visibility
+    travel_model.py, travel_models.py
+mcp_tools/            # MCP server: registry, middleware, prompts; tools grouped by feature
+    __init__.py (registry), middleware.py, prompts.py
+  shared/             # Tools for several features: permissions and account lookups
+    permissions.py
+postgresql_db/        # database.py (asyncpg pool), schema_metadata.py, table scripts in schemas/
+  schemas/            # setup_<feature>_schema.py: CREATE TABLE / migrations per feature
+    notifications_schema.py, setup_ai_observability_schema.py, setup_duffel_schema.py
+    setup_executive_and_ai_schema.py, setup_flight_schema.py, setup_graph_sync_schema.py
+    setup_navan_schema.py, setup_pbac_schema.py, setup_receipts_schema.py
+    setup_rls_security.py, setup_travel_schema.py, setup_trip_schedule_schema.py
+    setup_vehicle_library_schema.py
 alembic/              # Database migrations
 scripts/              # Dev/ops scripts (seed, reset, pull prod data)
 tests/                # Tests
@@ -39,11 +77,11 @@ docs/                 # Longer design and integration docs
 
 ### Where new code goes
 
-* **New feature `<x>`:** logic in `services/<x>/`, endpoints in `tools/<x>_router.py`, models in `models/`, tables in `postgresql_db/setup_<x>_schema.py`.
-* **Code two or more features use** goes in `services/shared/` (or `services/ai/`, `services/notifications/` when it fits there). A feature folder must not import another feature's folder; move the common piece to `services/shared/` instead.
-* **Never add files at the root of `services/`.** Every module lives in a feature or shared folder.
-* **Imports are absolute** (`from services.shared.auth_service import ...`). The folders are namespace packages with no `__init__.py`, like the rest of the repo.
-* **When you move a module,** update every import, `mock.patch("...")` string and doc path, and fix any `__file__`-relative path in it (one more folder deep means one more `dirname`).
+* **New feature `<x>`:** logic in `services/<x>/`, endpoints in `tools/<x>/<x>_router.py`, models in `models/<x>/`, MCP tools in `mcp_tools/<x>/` (register them in `mcp_tools/__init__.py`), tables in `postgresql_db/schemas/setup_<x>_schema.py` (run with `python -m postgresql_db.schemas.setup_<x>_schema`).
+* **Code two or more features use** goes in the `shared/` folder of that layer (or `ai/`, `notifications/` when it fits there). A feature folder must not import another feature's folder; move the common piece to `shared/` instead.
+* **No loose files** at the root of `tools/`, `services/` or `models/`. In `mcp_tools/` only the registry (`__init__.py`), `middleware.py` and `prompts.py` sit at the root.
+* **Imports are absolute** (`from services.shared.auth_service import ...`). Feature folders are namespace packages with no `__init__.py`, like the rest of the repo.
+* **When you move a module,** update every import, `mock.patch("...")` string, `python -m` command (CI, scripts) and doc path, and fix any `__file__`-relative path in it (one more folder deep means one more `dirname`).
 <!-- project-structure:end -->
 
 ## Workspace & Stack

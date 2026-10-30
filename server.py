@@ -40,20 +40,20 @@ from services.shared.auth_service import (
 )
 
 # FastAPI routers
-from tools.search import router as search_router
-from tools.rbac_router import router as rbac_router, get_current_user_id
-from tools.auth_router import router as auth_router
-from tools.notification_router import notification_router
-from tools.notification_ws_router import notification_ws_router
-from tools.observability import router as observability_router
-from tools.log_router import router as log_router
-from tools.graph_router import router as graph_router
-from tools.travel_router import router as travel_router
-from tools.flight_router import router as flight_router
-from tools.navan_router import router as navan_router
-from tools.duffel_router import router as duffel_router, webhook_router as duffel_webhook_router
-from tools.liteapi_router import router as liteapi_router, webhook_router as liteapi_webhook_router
-from tools.sabre_router import router as sabre_router
+from tools.shared.search import router as search_router
+from tools.shared.rbac_router import router as rbac_router, get_current_user_id
+from tools.shared.auth_router import router as auth_router
+from tools.notifications.notification_router import notification_router
+from tools.notifications.notification_ws_router import notification_ws_router
+from tools.shared.observability import router as observability_router
+from tools.shared.log_router import router as log_router
+from tools.microsoft_graph.graph_router import router as graph_router
+from tools.travel.travel_router import router as travel_router
+from tools.flights.flight_router import router as flight_router
+from tools.navan.navan_router import router as navan_router
+from tools.duffel.duffel_router import router as duffel_router, webhook_router as duffel_webhook_router
+from tools.liteapi.liteapi_router import router as liteapi_router, webhook_router as liteapi_webhook_router
+from tools.sabre.sabre_router import router as sabre_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, sync_mcp_tools_to_vector_db
@@ -82,37 +82,37 @@ async def lifespan(app: FastAPI):
         await create_pool()
         # Ensure schema tables exist
         try:
-            from postgresql_db.setup_travel_schema import setup as setup_travel_schema
+            from postgresql_db.schemas.setup_travel_schema import setup as setup_travel_schema
             await setup_travel_schema()
-            from postgresql_db.setup_executive_and_ai_schema import setup_executive_and_ai_schema
+            from postgresql_db.schemas.setup_executive_and_ai_schema import setup_executive_and_ai_schema
             await setup_executive_and_ai_schema()
-            from postgresql_db.setup_vehicle_library_schema import setup_vehicle_library_schema
+            from postgresql_db.schemas.setup_vehicle_library_schema import setup_vehicle_library_schema
             await setup_vehicle_library_schema()
-            from postgresql_db.setup_trip_schedule_schema import setup_trip_schedule_schema
+            from postgresql_db.schemas.setup_trip_schedule_schema import setup_trip_schedule_schema
             await setup_trip_schedule_schema()
-            from postgresql_db.setup_receipts_schema import setup_receipts_schema
+            from postgresql_db.schemas.setup_receipts_schema import setup_receipts_schema
             await setup_receipts_schema()
-            from postgresql_db.setup_flight_schema import setup as setup_flight_schema
+            from postgresql_db.schemas.setup_flight_schema import setup as setup_flight_schema
             await setup_flight_schema()
-            from postgresql_db.setup_navan_schema import setup_navan_schema
+            from postgresql_db.schemas.setup_navan_schema import setup_navan_schema
             await setup_navan_schema()
-            from postgresql_db.setup_duffel_schema import setup_duffel_schema
+            from postgresql_db.schemas.setup_duffel_schema import setup_duffel_schema
             await setup_duffel_schema()
-            from postgresql_db.setup_liteapi_schema import setup_liteapi_schema
+            from postgresql_db.schemas.setup_liteapi_schema import setup_liteapi_schema
             await setup_liteapi_schema()
-            from postgresql_db.setup_sabre_schema import setup_sabre_schema
+            from postgresql_db.schemas.setup_sabre_schema import setup_sabre_schema
             await setup_sabre_schema()
-            from postgresql_db.notifications_schema import ensure_notifications_schema
+            from postgresql_db.schemas.notifications_schema import ensure_notifications_schema
             await ensure_notifications_schema()
         except Exception as schema_err:
             logger.warning(f"Schema verification note: {schema_err}")
         try:
-            from postgresql_db.setup_ai_observability_schema import setup as setup_ai_observability_schema
+            from postgresql_db.schemas.setup_ai_observability_schema import setup as setup_ai_observability_schema
             await setup_ai_observability_schema()
         except Exception as ai_err:
             logger.warning(f"AI observability schema setup note: {ai_err}")
         try:
-            from postgresql_db.setup_rls_security import ensure_rls_security
+            from postgresql_db.schemas.setup_rls_security import ensure_rls_security
             async with get_pool().acquire() as rls_conn:
                 await ensure_rls_security(rls_conn)
         except Exception as rls_err:

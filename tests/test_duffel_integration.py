@@ -19,7 +19,7 @@ from pydantic import ValidationError
 
 os.environ.setdefault("JWT_SECRET", "x" * 40)
 
-from models.duffel_model import (  # noqa: E402
+from models.duffel.duffel_model import (  # noqa: E402
     BookRequest, CancelConfirmRequest, CarSearchCriteria, FlightSearchCriteria, StaySearchCriteria, Traveler,
 )
 from services.duffel import duffel_mapping as dm  # noqa: E402
@@ -852,7 +852,7 @@ class TestLocationLookup(unittest.IsolatedAsyncioTestCase):
 
 class TestSchemaSanity(unittest.TestCase):
     def test_no_card_data_columns_and_money_is_numeric(self):
-        from postgresql_db.setup_duffel_schema import CREATE_DUFFEL_TABLES_SQL as sql
+        from postgresql_db.schemas.setup_duffel_schema import CREATE_DUFFEL_TABLES_SQL as sql
         low = sql.lower()
         for forbidden in ("card_number", "cvc", "cvv", "pan "):
             self.assertNotIn(forbidden, low)

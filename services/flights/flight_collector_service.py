@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlencode
 
-from models.flight_model import (
+from models.flights.flight_model import (
     FlightItinerary,
     FlightSearchRequest,
     FlightSearchResponse,

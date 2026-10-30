@@ -182,6 +182,15 @@ ALTER TABLE travel_bookings ADD COLUMN IF NOT EXISTS standard_fare NUMERIC(10, 2
 ALTER TABLE travel_bookings ADD COLUMN IF NOT EXISTS offered_fare NUMERIC(10, 2) DEFAULT 0.00;
 ALTER TABLE travel_bookings ADD COLUMN IF NOT EXISTS base_fare NUMERIC(10, 2) DEFAULT 0.00;
 ALTER TABLE travel_bookings ADD COLUMN IF NOT EXISTS fare_tax NUMERIC(10, 2) DEFAULT 0.00;
+
+-- Geocoded place cache for the dashboard trip globe (NULL coordinates = lookup found nothing)
+CREATE TABLE IF NOT EXISTS geocode_cache (
+    query TEXT PRIMARY KEY,
+    latitude DOUBLE PRECISION,
+    longitude DOUBLE PRECISION,
+    display_name TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
 """
 
 

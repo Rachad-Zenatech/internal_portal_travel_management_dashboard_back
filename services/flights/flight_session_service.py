@@ -7,14 +7,14 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
-from models.flight_model import (
+from models.flights.flight_model import (
     BookingFallbackRequest,
     FlightActivityBatchRequest,
     BookingSessionEventRequest,
     CreateBookingSessionRequest,
     SaveFlightOptionRequest,
 )
-from models.notification_model import NotificationResponse
+from models.notifications.notification_model import NotificationResponse
 from postgresql_db.database import execute, fetch_all, fetch_one
 from services.notifications.notification_service import broadcaster
 

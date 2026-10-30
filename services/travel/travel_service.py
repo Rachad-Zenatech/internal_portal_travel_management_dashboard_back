@@ -5,13 +5,14 @@ from uuid import UUID, uuid4
 from datetime import datetime, timezone
 
 from postgresql_db.database import get_pool, fetch_all, fetch_one, execute
-from models.travel_model import (
+from models.travel.travel_model import (
     EventCreate, EventUpdate, AttendeeCreate,
     BudgetCreate, LineItemCreate, StipendCreate,
     SpecialCoverageCreate, DroneGearCreate, SpecialLuggageCreate,
     ExecutiveProfileCreate, LoyaltyProgramIn, TravelBookingCreate,
     ScraperSyncPayload, AiChatRequest, AiAutoBookRequest
 )
+from models.travel.travel_models import GlobalStipendSetupRequest, CustomStipendChangeRequest
 
 logger = logging.getLogger(__name__)
 
@@ -533,6 +534,395 @@ async def delete_stipend(stipend_id: UUID) -> bool:
     async with pool.acquire() as conn:
         res = await conn.execute("DELETE FROM traveler_stipends WHERE id = $1", stipend_id)
         return "DELETE 1" in res
+
+async def get_stipends_events_overview(scope: str = "upcoming_inprogress") -> List[Dict[str, Any]]:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        where_clause = ""
+        if scope == "upcoming_inprogress":
+            where_clause = "WHERE e.end_date >= CURRENT_DATE OR e.status IN ('ongoing', 'upcoming', 'active', 'confirmed')"
+        elif scope == "past":
+            where_clause = "WHERE e.end_date < CURRENT_DATE AND e.status NOT IN ('ongoing', 'upcoming', 'active', 'confirmed')"
+
+        events_rows = await conn.fetch(f"""
+            SELECT e.*
+            FROM travel_events e
+            {where_clause}
+            ORDER BY e.start_date ASC NULLS LAST, e.created_at DESC
+        """)
+
+        if not events_rows:
+            return []
+
+        event_ids = [r["id"] for r in events_rows]
+
+        att_rows = await conn.fetch("""
+            SELECT a.*
+            FROM event_attendees a
+            WHERE a.event_id = ANY($1::uuid[])
+            ORDER BY a.attendee_name ASC
+        """, event_ids)
+
+        stipend_rows = await conn.fetch("""
+            SELECT s.*
+            FROM traveler_stipends s
+            WHERE s.event_id = ANY($1::uuid[])
+            ORDER BY s.created_at ASC
+        """, event_ids)
+
+        from collections import defaultdict
+        attendees_by_event = defaultdict(list)
+        for a in att_rows:
+            attendees_by_event[a["event_id"]].append(dict(a))
+
+        stipends_by_event = defaultdict(list)
+        stipends_by_email = {}
+        for s in stipend_rows:
+            s_dict = dict(s)
+            ev_id = s_dict["event_id"]
+            stipends_by_event[ev_id].append(s_dict)
+            email_key = (ev_id, str(s_dict.get("recipient_email") or "").strip().lower())
+            stipends_by_email[email_key] = s_dict
+            if s_dict.get("user_id"):
+                stipends_by_email[(ev_id, str(s_dict["user_id"]).lower())] = s_dict
+
+        overview_list = []
+        for e in events_rows:
+            ev_id = e["id"]
+            ev_dict = dict(e)
+            s_date = ev_dict.get("start_date")
+            e_date = ev_dict.get("end_date")
+            duration_days = max(1, (e_date - s_date).days + 1) if (s_date and e_date) else 3
+
+            def_daily = float(ev_dict.get("default_daily_stipend") or 90.0)
+            def_days = int(ev_dict.get("default_stipend_days") or duration_days)
+            def_tier = ev_dict.get("stipend_tier") or "Tier 1 - High Cost Metro"
+            def_method = ev_dict.get("stipend_payment_method") or "direct_deposit"
+            def_approval = ev_dict.get("stipend_approval_status") or "pending_approval"
+
+            ev_attendees = attendees_by_event.get(ev_id, [])
+            ev_stipends = stipends_by_event.get(ev_id, [])
+
+            travelers = []
+            seen_stipend_ids = set()
+
+            for a in ev_attendees:
+                a_email = str(a.get("attendee_email") or "").strip().lower()
+                a_uid = str(a.get("user_id") or "").lower()
+                s_match = stipends_by_email.get((ev_id, a_email)) or (stipends_by_email.get((ev_id, a_uid)) if a_uid else None)
+
+                if s_match:
+                    seen_stipend_ids.add(s_match["id"])
+                    d_rate = float(s_match.get("daily_rate") if s_match.get("daily_rate") is not None else def_daily)
+                    t_days = int(s_match.get("total_days") if s_match.get("total_days") is not None else def_days)
+                    t_amt = float(s_match.get("total_amount") if s_match.get("total_amount") is not None else round(d_rate * t_days, 2))
+                    s_status = str(s_match.get("status") or "pending_approval").lower()
+                    is_override = bool(s_match.get("is_custom_override"))
+                    p_daily = float(s_match["pending_daily_rate"]) if s_match.get("pending_daily_rate") is not None else None
+                    p_days = int(s_match["pending_total_days"]) if s_match.get("pending_total_days") is not None else None
+                    p_amt = float(s_match["pending_total_amount"]) if s_match.get("pending_total_amount") is not None else None
+
+                    travelers.append({
+                        "attendee_id": str(a["id"]),
+                        "event_id": str(ev_id),
+                        "user_id": str(a.get("user_id")) if a.get("user_id") else None,
+                        "attendee_name": a.get("attendee_name") or s_match.get("recipient_name") or "Attendee",
+                        "attendee_email": a.get("attendee_email") or s_match.get("recipient_email") or "",
+                        "role_in_event": a.get("role_in_event"),
+                        "attendance_status": a.get("attendance_status"),
+                        "flight_details": a.get("flight_details"),
+                        "lodging_details": a.get("lodging_details"),
+                        "attendee_notes": a.get("notes"),
+                        "stipend_id": str(s_match["id"]),
+                        "daily_rate": d_rate,
+                        "total_days": t_days,
+                        "total_amount": t_amt,
+                        "currency": s_match.get("currency") or "USD",
+                        "destination_tier": s_match.get("destination_tier") or def_tier,
+                        "payment_method": s_match.get("payment_method") or def_method,
+                        "stipend_status": s_status,
+                        "is_custom_override": is_override,
+                        "pending_daily_rate": p_daily,
+                        "pending_total_days": p_days,
+                        "pending_total_amount": p_amt,
+                        "pending_notes": s_match.get("pending_notes"),
+                        "approved_by": s_match.get("approved_by"),
+                        "approved_at": s_match["approved_at"].isoformat() if s_match.get("approved_at") else None,
+                        "disbursed_at": s_match["disbursed_at"].isoformat() if s_match.get("disbursed_at") else None,
+                        "rejection_reason": s_match.get("rejection_reason"),
+                        "stipend_notes": s_match.get("notes"),
+                        "stipend_created_at": s_match["created_at"].isoformat() if s_match.get("created_at") else None,
+                        "stipend_updated_at": s_match["updated_at"].isoformat() if s_match.get("updated_at") else None,
+                    })
+                else:
+                    d_rate = def_daily
+                    t_days = def_days
+                    t_amt = round(d_rate * t_days, 2)
+                    travelers.append({
+                        "attendee_id": str(a["id"]),
+                        "event_id": str(ev_id),
+                        "user_id": str(a.get("user_id")) if a.get("user_id") else None,
+                        "attendee_name": a.get("attendee_name") or "Attendee",
+                        "attendee_email": a.get("attendee_email") or "",
+                        "role_in_event": a.get("role_in_event"),
+                        "attendance_status": a.get("attendance_status"),
+                        "flight_details": a.get("flight_details"),
+                        "lodging_details": a.get("lodging_details"),
+                        "attendee_notes": a.get("notes"),
+                        "stipend_id": None,
+                        "daily_rate": d_rate,
+                        "total_days": t_days,
+                        "total_amount": t_amt,
+                        "currency": "USD",
+                        "destination_tier": def_tier,
+                        "payment_method": def_method,
+                        "stipend_status": "not_configured" if not ev_dict.get("default_daily_stipend") else "pending_approval",
+                        "is_custom_override": False,
+                        "pending_daily_rate": None,
+                        "pending_total_days": None,
+                        "pending_total_amount": None,
+                        "pending_notes": None,
+                        "approved_by": None,
+                        "approved_at": None,
+                        "disbursed_at": None,
+                        "rejection_reason": None,
+                        "stipend_notes": None,
+                        "stipend_created_at": None,
+                        "stipend_updated_at": None,
+                    })
+
+            for s_unlinked in ev_stipends:
+                if s_unlinked["id"] in seen_stipend_ids:
+                    continue
+                d_rate = float(s_unlinked.get("daily_rate") if s_unlinked.get("daily_rate") is not None else def_daily)
+                t_days = int(s_unlinked.get("total_days") if s_unlinked.get("total_days") is not None else def_days)
+                t_amt = float(s_unlinked.get("total_amount") if s_unlinked.get("total_amount") is not None else round(d_rate * t_days, 2))
+                travelers.append({
+                    "attendee_id": str(s_unlinked["id"]),
+                    "event_id": str(ev_id),
+                    "user_id": str(s_unlinked.get("user_id")) if s_unlinked.get("user_id") else None,
+                    "attendee_name": s_unlinked.get("recipient_name") or "Recipient",
+                    "attendee_email": s_unlinked.get("recipient_email") or "",
+                    "role_in_event": "Traveler",
+                    "attendance_status": "confirmed",
+                    "flight_details": None,
+                    "lodging_details": None,
+                    "attendee_notes": None,
+                    "stipend_id": str(s_unlinked["id"]),
+                    "daily_rate": d_rate,
+                    "total_days": t_days,
+                    "total_amount": t_amt,
+                    "currency": s_unlinked.get("currency") or "USD",
+                    "destination_tier": s_unlinked.get("destination_tier") or def_tier,
+                    "payment_method": s_unlinked.get("payment_method") or def_method,
+                    "stipend_status": str(s_unlinked.get("status") or "pending_approval").lower(),
+                    "is_custom_override": bool(s_unlinked.get("is_custom_override")),
+                    "pending_daily_rate": float(s_unlinked["pending_daily_rate"]) if s_unlinked.get("pending_daily_rate") is not None else None,
+                    "pending_total_days": int(s_unlinked["pending_total_days"]) if s_unlinked.get("pending_total_days") is not None else None,
+                    "pending_total_amount": float(s_unlinked["pending_total_amount"]) if s_unlinked.get("pending_total_amount") is not None else None,
+                    "pending_notes": s_unlinked.get("pending_notes"),
+                    "approved_by": s_unlinked.get("approved_by"),
+                    "approved_at": s_unlinked["approved_at"].isoformat() if s_unlinked.get("approved_at") else None,
+                    "disbursed_at": s_unlinked["disbursed_at"].isoformat() if s_unlinked.get("disbursed_at") else None,
+                    "rejection_reason": s_unlinked.get("rejection_reason"),
+                    "stipend_notes": s_unlinked.get("notes"),
+                    "stipend_created_at": s_unlinked["created_at"].isoformat() if s_unlinked.get("created_at") else None,
+                    "stipend_updated_at": s_unlinked["updated_at"].isoformat() if s_unlinked.get("updated_at") else None,
+                })
+
+            appr_cnt = sum(1 for t in travelers if t["stipend_status"] in ("approved", "disbursed"))
+            pend_cnt = sum(1 for t in travelers if t["stipend_status"] == "pending_approval")
+            disb_cnt = sum(1 for t in travelers if t["stipend_status"] == "disbursed")
+            appr_tot = sum(t["total_amount"] for t in travelers if t["stipend_status"] in ("approved", "disbursed"))
+            pend_tot = sum(t["total_amount"] for t in travelers if t["stipend_status"] == "pending_approval")
+
+            overview_list.append({
+                "id": str(ev_id),
+                "title": ev_dict.get("title") or "Unnamed Event",
+                "event_type": ev_dict.get("event_type") or "Corporate Travel",
+                "location": ev_dict.get("location"),
+                "venue": ev_dict.get("venue"),
+                "start_date": s_date.isoformat() if s_date else "",
+                "end_date": e_date.isoformat() if e_date else "",
+                "duration_days": duration_days,
+                "coordinator_name": ev_dict.get("coordinator_name"),
+                "coordinator_email": ev_dict.get("coordinator_email"),
+                "status": ev_dict.get("status") or "confirmed",
+                "description": ev_dict.get("description"),
+                "default_daily_stipend": def_daily,
+                "default_stipend_days": def_days,
+                "stipend_tier": def_tier,
+                "stipend_payment_method": def_method,
+                "stipend_approval_status": def_approval,
+                "total_attendees": len(travelers),
+                "approved_stipends_count": appr_cnt,
+                "pending_stipends_count": pend_cnt,
+                "disbursed_stipends_count": disb_cnt,
+                "approved_stipends_total": round(appr_tot, 2),
+                "pending_stipends_total": round(pend_tot, 2),
+                "travelers": travelers,
+            })
+
+        return overview_list
+
+
+async def save_global_stipend_setup(event_id: UUID, data: GlobalStipendSetupRequest) -> Dict[str, Any]:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        calc_total = round(data.daily_rate * data.total_days, 2)
+        await conn.execute("""
+            UPDATE travel_events
+            SET default_daily_stipend = $1,
+                default_stipend_days = $2,
+                stipend_tier = $3,
+                stipend_payment_method = $4,
+                stipend_approval_status = 'pending_approval',
+                updated_at = NOW()
+            WHERE id = $5
+        """, data.daily_rate, data.total_days, data.destination_tier, data.payment_method, event_id)
+
+        # One set-based statement handles every attendee and preserves custom
+        # overrides unless the caller explicitly opts into replacing them.
+        if data.apply_to_custom_overrides:
+            override_filter = ""
+        else:
+            override_filter = "AND NOT s.is_custom_override"
+
+        await conn.execute(f"""
+            UPDATE traveler_stipends s
+            SET daily_rate = $2, total_days = $3, total_amount = $4,
+                currency = $5, destination_tier = $6, payment_method = $7,
+                status = 'pending_approval', is_custom_override = false,
+                notes = COALESCE($8, s.notes), updated_at = NOW()
+            FROM event_attendees a
+            WHERE s.event_id = $1
+              AND a.event_id = $1
+              AND (LOWER(s.recipient_email) = LOWER(BTRIM(COALESCE(a.attendee_email, '')))
+                   OR (s.user_id IS NOT NULL AND s.user_id = a.user_id))
+              {override_filter}
+        """, event_id, data.daily_rate, data.total_days, calc_total,
+             data.currency, data.destination_tier, data.payment_method, data.notes)
+
+        await conn.execute("""
+            INSERT INTO traveler_stipends (
+                event_id, user_id, recipient_name, recipient_email,
+                daily_rate, total_days, total_amount, currency,
+                destination_tier, payment_method, status, is_custom_override, notes
+            )
+            SELECT a.event_id, a.user_id, COALESCE(NULLIF(BTRIM(a.attendee_name), ''), 'Attendee'),
+                   BTRIM(COALESCE(a.attendee_email, '')), $2, $3, $4, $5, $6, $7,
+                   'pending_approval', false, $8
+            FROM event_attendees a
+            WHERE a.event_id = $1
+            WHERE NOT EXISTS (
+                SELECT 1 FROM traveler_stipends s
+                WHERE s.event_id = a.event_id
+                  AND (LOWER(s.recipient_email) = LOWER(BTRIM(COALESCE(a.attendee_email, '')))
+                       OR (s.user_id IS NOT NULL AND s.user_id = a.user_id))
+            )
+        """, event_id, data.daily_rate, data.total_days, calc_total,
+             data.currency, data.destination_tier, data.payment_method,
+             data.notes)
+
+        from services.shared.cache_service import emit_cache_invalidation
+        await emit_cache_invalidation(scope="travel_stipends", key=str(event_id))
+
+        return {"success": True, "event_id": str(event_id)}
+
+
+async def save_custom_stipend_change(data: CustomStipendChangeRequest) -> Dict[str, Any]:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        calc_total = data.total_amount if data.total_amount > 0 else round(data.daily_rate * data.total_days, 2)
+        existing = await conn.fetchrow("""
+            SELECT id FROM traveler_stipends
+            WHERE event_id = $1 AND LOWER(recipient_email) = LOWER($2)
+        """, data.event_id, data.recipient_email)
+
+        if existing:
+            row = await conn.fetchrow("""
+                UPDATE traveler_stipends
+                SET daily_rate = $1, total_days = $2, total_amount = $3,
+                    currency = $4, destination_tier = $5, payment_method = $6,
+                    status = 'pending_approval', is_custom_override = true,
+                    notes = $7, updated_at = NOW()
+                WHERE id = $8
+                RETURNING *
+            """, data.daily_rate, data.total_days, calc_total,
+                 data.currency, data.destination_tier, data.payment_method,
+                 data.notes, existing["id"])
+        else:
+            row = await conn.fetchrow("""
+                INSERT INTO traveler_stipends (
+                    event_id, user_id, recipient_name, recipient_email,
+                    daily_rate, total_days, total_amount, currency,
+                    destination_tier, payment_method, status, is_custom_override, notes
+                ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending_approval', true, $11)
+                RETURNING *
+            """, data.event_id, data.attendee_id, data.recipient_name, data.recipient_email,
+                 data.daily_rate, data.total_days, calc_total,
+                 data.currency, data.destination_tier, data.payment_method, data.notes)
+        result = _format_row(row)
+        from services.shared.cache_service import emit_cache_invalidation
+        await emit_cache_invalidation(scope="travel_stipends", key=str(data.event_id))
+        return result
+
+
+async def approve_event_stipends(event_id: UUID, approved_by: Optional[str] = "Admin") -> Dict[str, Any]:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("""
+            UPDATE traveler_stipends
+            SET status = 'approved', approved_by = $1, approved_at = NOW(), rejection_reason = NULL, updated_at = NOW()
+            WHERE event_id = $2 AND status != 'disbursed'
+        """, approved_by, event_id)
+        await conn.execute("""
+            UPDATE travel_events
+            SET stipend_approval_status = 'approved', updated_at = NOW()
+            WHERE id = $1
+        """, event_id)
+        return {"success": True, "event_id": str(event_id), "status": "approved"}
+
+
+async def reject_event_stipends(event_id: UUID, reason: Optional[str] = None) -> Dict[str, Any]:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("""
+            UPDATE traveler_stipends
+            SET status = 'rejected', rejection_reason = $1, updated_at = NOW()
+            WHERE event_id = $2 AND status != 'disbursed'
+        """, reason or "Rejected by administrator", event_id)
+        await conn.execute("""
+            UPDATE travel_events
+            SET stipend_approval_status = 'rejected', updated_at = NOW()
+            WHERE id = $1
+        """, event_id)
+        return {"success": True, "event_id": str(event_id), "status": "rejected"}
+
+
+async def approve_single_stipend(stipend_id: UUID, approved_by: Optional[str] = "Admin") -> Optional[Dict[str, Any]]:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("""
+            UPDATE traveler_stipends
+            SET status = 'approved', approved_by = $1, approved_at = NOW(), rejection_reason = NULL, updated_at = NOW()
+            WHERE id = $2
+            RETURNING *
+        """, approved_by, stipend_id)
+        return _format_row(row) if row else None
+
+
+async def reject_single_stipend(stipend_id: UUID, reason: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow("""
+            UPDATE traveler_stipends
+            SET status = 'rejected', rejection_reason = $1, updated_at = NOW()
+            WHERE id = $2
+            RETURNING *
+        """, reason or "Rejected by administrator", stipend_id)
+        return _format_row(row) if row else None
+
 
 # =========================================================================
 # 5. SPECIAL COVERAGES

@@ -16,7 +16,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
-from models.liteapi_model import BookRequest, HotelSearchCriteria
+from models.liteapi.liteapi_model import BookRequest, HotelSearchCriteria
 from postgresql_db.database import fetch_all, fetch_one, fetch_val, get_pool
 from services.liteapi.liteapi_client import (
     LiteAPIConfigError,

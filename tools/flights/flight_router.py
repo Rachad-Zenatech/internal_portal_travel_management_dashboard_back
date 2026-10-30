@@ -4,7 +4,7 @@ from typing import Any, Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from models.flight_model import (
+from models.flights.flight_model import (
     BookingFallbackRequest,
     FlightActivityBatchRequest,
     BookingSessionEventRequest,

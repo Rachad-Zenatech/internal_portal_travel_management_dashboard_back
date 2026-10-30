@@ -16,7 +16,7 @@ Backend `.env` (names only; values are never logged or sent to the frontend):
 | `SABRE_SEARCH_TTL_MINUTES`, `SABRE_MAX_RESULTS`, `SABRE_TIMEOUT_SECONDS`, `SABRE_MAX_RETRIES` | Optional tuning |
 
 Tables (`sabre_search_sessions`, `sabre_bookings`, `sabre_probe_runs`; `sabre_trip_drafts` is the legacy drafts table, no longer used) are created on server start by
-`postgresql_db/setup_sabre_schema.py`; there is no Alembic migration.
+`postgresql_db/schemas/setup_sabre_schema.py`; there is no Alembic migration.
 
 Permissions: ordinary users search and manage their own drafts. The `SABRE_ADMIN` PBAC module controls diagnostics:
 `READ` = view diagnostics, `UPDATE` = run the live check.

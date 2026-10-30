@@ -13,7 +13,7 @@ from pydantic import ValidationError
 
 os.environ.setdefault("JWT_SECRET", "x" * 40)
 
-from models.sabre_model import SabreFlightSearch  # noqa: E402
+from models.sabre.sabre_model import SabreFlightSearch  # noqa: E402
 from services.sabre import sabre_flight_mapper as mapper  # noqa: E402
 from services.sabre import sabre_catalog as cat  # noqa: E402
 from services.sabre import sabre_service as svc  # noqa: E402
@@ -445,7 +445,7 @@ from uuid import uuid4  # noqa: E402
 import asyncpg  # noqa: E402
 from datetime import datetime, timezone  # noqa: E402
 
-from models.sabre_model import BookingContact, BookingTraveler, CreateSabreBooking  # noqa: E402
+from models.sabre.sabre_model import BookingContact, BookingTraveler, CreateSabreBooking  # noqa: E402
 from services.sabre.sabre_client import SabreTimeoutError  # noqa: E402
 
 

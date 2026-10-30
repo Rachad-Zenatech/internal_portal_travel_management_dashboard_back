@@ -45,9 +45,11 @@ def _resolve_user_id(websocket: WebSocket, token: Optional[str]) -> Optional[str
     if token:
         candidates.append(token)
 
-    cookie_token = websocket.cookies.get(AUTH_COOKIE_NAME)
-    if cookie_token:
-        candidates.append(cookie_token)
+    # Same cookies the HTTP auth dependency accepts, including the legacy name
+    for cookie_name in (AUTH_COOKIE_NAME, "zenatech_access_token"):
+        cookie_token = websocket.cookies.get(cookie_name)
+        if cookie_token:
+            candidates.append(cookie_token)
 
     auth_header = websocket.headers.get("authorization", "")
     if auth_header.startswith("Bearer "):

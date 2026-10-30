@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 
-from models.sabre_model import CreateSabreBooking, SabreFlightSearch
+from models.sabre.sabre_model import CreateSabreBooking, SabreFlightSearch
 from postgresql_db.database import fetch_all, fetch_one, fetch_val
 from services.sabre import sabre_flight_mapper as mapper
 from services.sabre.sabre_catalog import BOOKING_PROBES, CATALOG, classify, newer_jobs
