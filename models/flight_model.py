@@ -131,3 +131,15 @@ class BookingFallbackRequest(BaseModel):
     traveler_names: List[str] = []
     verification_notes: Optional[str] = None
     attachment_url: Optional[str] = None
+
+
+class FlightActivityEvent(BaseModel):
+    event_type: str = Field(min_length=1, max_length=60)
+    summary: str = Field(default="", max_length=300)
+    payload: Dict[str, Any] = Field(default_factory=dict)
+    occurred_at: Optional[datetime] = None
+
+
+class FlightActivityBatchRequest(BaseModel):
+    explorer_session_id: UUID
+    events: List[FlightActivityEvent] = Field(min_length=1, max_length=50)

@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from models.flight_model import (
     BookingFallbackRequest,
+    FlightActivityBatchRequest,
     BookingSessionEventRequest,
     CreateBookingSessionRequest,
     FlightSearchRequest,
@@ -18,8 +19,10 @@ from services.shared.auth_service import get_current_user_id_dependency
 from services.flights.flight_collector_service import collector_service
 from services.flights.flight_session_service import (
     create_booking_session,
+    get_activity_events,
     get_booking_session,
     get_recent_sessions,
+    record_activity_events,
     get_saved_options,
     record_session_event,
     save_flight_option,
@@ -94,6 +97,25 @@ async def api_search_flights(
         logger.warning(f"Failed to record flight search history: {e}")
 
     return response
+
+
+@router.post("/activity")
+async def api_record_activity(
+    req: FlightActivityBatchRequest,
+    user_id: UUID = Depends(get_current_user_id_dependency),
+):
+    """Batch-ingests the user's Flight Explorer actions (searches, filters, views, saves, booking steps)."""
+    return await record_activity_events(user_id, req)
+
+
+@router.get("/activity")
+async def api_get_activity(
+    explorer_session_id: Optional[UUID] = None,
+    limit: int = Query(100, ge=1, le=500),
+    user_id: UUID = Depends(get_current_user_id_dependency),
+):
+    """Returns the user's activity timeline, newest first."""
+    return await get_activity_events(user_id, explorer_session_id, limit)
 
 
 @router.post("/save-option")

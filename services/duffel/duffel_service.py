@@ -373,7 +373,7 @@ async def search_flights(user_id: UUID, c: FlightSearchCriteria) -> Dict[str, An
         raise _supplier_error(exc)
     except DuffelTimeoutError:
         raise DuffelServiceError(504, "Flight search timed out. Please try again.", code="supplier_timeout")
-    offers = [dm.map_flight_offer(o) for o in (resp.get("data") or {}).get("offers") or []]
+    offers = dm.flag_test_offers([dm.map_flight_offer(o) for o in (resp.get("data") or {}).get("offers") or []])
     offers.sort(key=lambda o: dm.to_decimal(o["total"]["amount"]) if o["total"] else Decimal("Infinity"))
     offers = offers[:MAX_FLIGHT_RESULTS]
     expiries = [dm.parse_dt(o["expires_at"]) for o in offers if o.get("expires_at")]
@@ -381,7 +381,8 @@ async def search_flights(user_id: UUID, c: FlightSearchCriteria) -> Dict[str, An
         user_id, "flight", json.loads(c.model_dump_json()), offers, [o["provider_ref"] for o in offers],
         min(expiries) if expiries else None,
     )
-    return {"status": "ok", **session, "criteria": json.loads(c.model_dump_json()), "results": offers}
+    return {"status": "ok", **session, "criteria": json.loads(c.model_dump_json()), "results": offers,
+            "test_offer_count": sum(1 for o in offers if o.get("is_test_offer"))}
 
 
 async def search_stays(user_id: UUID, c: StaySearchCriteria) -> Dict[str, Any]:

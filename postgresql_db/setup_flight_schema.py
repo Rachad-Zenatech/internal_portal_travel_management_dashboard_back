@@ -117,6 +117,20 @@ CREATE TABLE IF NOT EXISTS flight_booking_audit_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_flight_audit_session ON flight_booking_audit_logs(session_id);
 CREATE INDEX IF NOT EXISTS idx_flight_audit_created ON flight_booking_audit_logs(created_at DESC);
+
+-- 6. Flight Explorer user activity (every step a user takes in the portal, grouped per explorer visit)
+CREATE TABLE IF NOT EXISTS flight_activity_events (
+    id BIGSERIAL PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    explorer_session_id UUID NOT NULL,
+    event_type VARCHAR(60) NOT NULL,
+    summary VARCHAR(300) NOT NULL DEFAULT '',
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    occurred_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_flight_activity_user ON flight_activity_events(user_id, occurred_at DESC);
+CREATE INDEX IF NOT EXISTS idx_flight_activity_visit ON flight_activity_events(explorer_session_id, occurred_at);
 """
 
 NAVIGATION_SQL = """

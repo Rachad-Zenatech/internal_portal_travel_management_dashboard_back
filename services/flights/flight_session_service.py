@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from models.flight_model import (
     BookingFallbackRequest,
+    FlightActivityBatchRequest,
     BookingSessionEventRequest,
     CreateBookingSessionRequest,
     SaveFlightOptionRequest,
@@ -536,3 +537,54 @@ def _format_session_dict(d: Dict[str, Any]) -> Dict[str, Any]:
         except Exception:
             pass
     return d
+
+
+MAX_ACTIVITY_PAYLOAD_BYTES = 4096
+
+
+async def record_activity_events(user_id: UUID, req: FlightActivityBatchRequest) -> Dict[str, int]:
+    """Stores a batch of Flight Explorer user actions in one statement (no per-row queries)."""
+    now = datetime.now(timezone.utc)
+    types, summaries, payloads, times = [], [], [], []
+    for ev in req.events:
+        payload = json.dumps(ev.payload, default=str)
+        if len(payload.encode()) > MAX_ACTIVITY_PAYLOAD_BYTES:
+            payload = json.dumps({"truncated": True})
+        # Trust the client clock only within a sane window so the timeline stays ordered and honest.
+        at = ev.occurred_at
+        if at is None or at.tzinfo is None or at > now + timedelta(minutes=5) or at < now - timedelta(days=1):
+            at = now
+        types.append(re.sub(r"[^A-Z0-9_]", "", ev.event_type.upper())[:60] or "UNKNOWN")
+        summaries.append(ev.summary[:300])
+        payloads.append(payload)
+        times.append(at)
+    await execute(
+        """
+        INSERT INTO flight_activity_events (user_id, explorer_session_id, event_type, summary, payload, occurred_at)
+        SELECT $1, $2, t.event_type, t.summary, t.payload::jsonb, t.occurred_at
+        FROM unnest($3::text[], $4::text[], $5::text[], $6::timestamptz[])
+            AS t(event_type, summary, payload, occurred_at)
+        """,
+        user_id, req.explorer_session_id, types, summaries, payloads, times,
+    )
+    return {"recorded": len(types)}
+
+
+async def get_activity_events(
+    user_id: UUID, explorer_session_id: Optional[UUID] = None, limit: int = 100
+) -> List[Dict[str, Any]]:
+    """Newest-first activity for the user, optionally restricted to one explorer visit."""
+    rows = await fetch_all(
+        """
+        SELECT id, explorer_session_id, event_type, summary, payload, occurred_at
+        FROM flight_activity_events
+        WHERE user_id = $1 AND ($2::uuid IS NULL OR explorer_session_id = $2)
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT $3
+        """,
+        user_id, explorer_session_id, min(max(limit, 1), 500),
+    )
+    for r in rows:
+        if isinstance(r["payload"], str):
+            r["payload"] = json.loads(r["payload"])
+    return rows

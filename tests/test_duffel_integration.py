@@ -860,5 +860,32 @@ class TestSchemaSanity(unittest.TestCase):
         self.assertIn("uq_duffel_attempt_checkout_active", low)  # DB-level duplicate-purchase guard
 
 
+class SandboxTestOfferTests(unittest.TestCase):
+    @staticmethod
+    def offer(iata, dep="2026-12-14T10:03:00", arr="2026-12-14T11:47:00", dur=284, price="250.00"):
+        seg = {"departing_at": dep, "arriving_at": arr, "duration_minutes": dur}
+        return {"owner": {"iata_code": iata}, "slices": [{"departing_at": dep, "arriving_at": arr, "segments": [seg]}],
+                "total": {"amount": price}}
+
+    def test_flag_test_offers(self):
+        offers = [
+            self.offer("ZZ", price="241.00"),                       # Duffel Airways, the documented test airline
+            self.offer("AA", price="238.00"),                       # lookalike: identical timing to the ZZ offer
+            self.offer("AC", dep="2026-12-14T20:40:00", arr="2026-12-14T22:47:00", dur=307, price="350.00"),
+            self.offer("AC", dep="2026-12-14T09:15:00", arr="2026-12-14T11:22:00", dur=307, price="420.00"),
+        ]
+        out = dm.flag_test_offers(offers)
+        self.assertEqual([o["is_test_offer"] for o in out], [True, True, False, False])
+
+    def test_no_zz_offer_means_nothing_is_flagged(self):
+        offers = [self.offer("AA"), self.offer("BA")]  # live-style response: same timing but no test airline present
+        self.assertEqual([o["is_test_offer"] for o in dm.flag_test_offers(offers)], [False, False])
+
+    def test_different_segments_with_same_endpoints_are_not_flagged(self):
+        zz = self.offer("ZZ")
+        other = self.offer("AA", dur=290)  # same departure/arrival text but a different segment duration
+        self.assertEqual([o["is_test_offer"] for o in dm.flag_test_offers([zz, other])], [True, False])
+
+
 if __name__ == "__main__":
     unittest.main()

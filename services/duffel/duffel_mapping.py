@@ -203,6 +203,29 @@ def map_flight_offer(offer: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+
+def _timing_key(offer: Dict[str, Any]) -> tuple:
+    return tuple(
+        (sl["departing_at"], sl["arriving_at"], tuple(g["duration_minutes"] for g in sl["segments"])) for sl in offer["slices"]
+    )
+
+
+def flag_test_offers(offers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Duffel's sandbox adds synthetic offers to every search: the test airline "Duffel Airways" (carrier ZZ) plus lookalikes
+    from real airline names that copy its exact timing (always the same departure time on every route, priced far below
+    the other offers). They are not real schedules or fares.
+
+    An offer is flagged `is_test_offer` when its owner is the documented ZZ test airline, or when its flights have exactly
+    the same departure/arrival/durations as a ZZ offer in the same response. Nothing is removed here; the flag lets the
+    UI hide or label them. Live Duffel never returns ZZ, so live results are unaffected.
+    """
+    seeds = {_timing_key(o) for o in offers if (o.get("owner") or {}).get("iata_code") == "ZZ"}
+    for o in offers:
+        o["is_test_offer"] = bool(seeds) and _timing_key(o) in seeds
+    return offers
+
+
 # --- stays ------------------------------------------------------------------
 def _stay_rate(rate: Dict[str, Any]) -> Dict[str, Any]:
     cur = rate.get("total_currency")

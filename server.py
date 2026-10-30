@@ -52,6 +52,8 @@ from tools.travel_router import router as travel_router
 from tools.flight_router import router as flight_router
 from tools.navan_router import router as navan_router
 from tools.duffel_router import router as duffel_router, webhook_router as duffel_webhook_router
+from tools.liteapi_router import router as liteapi_router, webhook_router as liteapi_webhook_router
+from tools.sabre_router import router as sabre_router
 
 # MCP tools & AI functions
 from mcp_tools import register_all as register_mcp_tools, sync_mcp_tools_to_vector_db
@@ -96,6 +98,10 @@ async def lifespan(app: FastAPI):
             await setup_navan_schema()
             from postgresql_db.setup_duffel_schema import setup_duffel_schema
             await setup_duffel_schema()
+            from postgresql_db.setup_liteapi_schema import setup_liteapi_schema
+            await setup_liteapi_schema()
+            from postgresql_db.setup_sabre_schema import setup_sabre_schema
+            await setup_sabre_schema()
             from postgresql_db.notifications_schema import ensure_notifications_schema
             await ensure_notifications_schema()
         except Exception as schema_err:
@@ -132,6 +138,14 @@ async def lifespan(app: FastAPI):
         partial(log_background_task_result, task_name="duffel-reconcile")
     )
     background_tasks.append(duffel_task)
+
+    # 0c. LiteAPI reconciliation job (unknown booking outcomes)
+    from services.liteapi.liteapi_webhook_service import reconcile_loop as liteapi_reconcile_loop
+    liteapi_task = asyncio.create_task(liteapi_reconcile_loop(), name="liteapi-reconcile")
+    liteapi_task.add_done_callback(
+        partial(log_background_task_result, task_name="liteapi-reconcile")
+    )
+    background_tasks.append(liteapi_task)
 
     # 1. Start distributed cache invalidation listener (LISTEN/NOTIFY)
     cache_task = asyncio.create_task(start_cache_invalidation_listener(), name="cache-listener")
@@ -373,6 +387,9 @@ app.include_router(flight_router)
 app.include_router(navan_router)
 app.include_router(duffel_router)
 app.include_router(duffel_webhook_router)
+app.include_router(liteapi_router)
+app.include_router(liteapi_webhook_router)
+app.include_router(sabre_router)
 
 @app.get("/api/travel/all-trips")
 @app.get("/api/travel/trips-events")
