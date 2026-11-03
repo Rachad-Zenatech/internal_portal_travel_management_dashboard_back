@@ -1,0 +1,21 @@
+﻿services:
+  db:
+    image: postgres:17
+    container_name: travel_db_local
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: travel_portal_dev
+    ports:
+      - "3007:5432"
+    volumes:
+      - travel_db_data_17:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d travel_portal_dev"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  travel_db_data_17:
