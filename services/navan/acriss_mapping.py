@@ -7,7 +7,7 @@ and dynamic seat layouts.
 
 import logging
 from typing import Optional, Dict, Any
-from services.shared.vehicle_specs_library import generate_dynamic_seat_layout
+from services.shared.reference.vehicle_specs_library import generate_dynamic_seat_layout
 
 logger = logging.getLogger(__name__)
 

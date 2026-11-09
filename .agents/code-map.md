@@ -303,7 +303,7 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
 ## scripts/migrate_notifications.py (19 lines) - migrate notifications
 - `migrate` (def)
 
-## server.py (648 lines) - server
+## server.py (649 lines) - server
 - `_graph_background_sync_enabled` (def)
 - `_env_flag` (def)
 - `lifespan` (def)
@@ -324,7 +324,69 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
 - `_should_log_request_completion` (def)
 - `request_observability` (def)
 
-## services/ai/ai_guardrails.py (249 lines) - AI guardrails: screening what goes into the model and redacting personal data from what comes out.
+## services/ai/core/assistant_chat_service.py (254 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
+- `_get_client` (def)
+- `_sse` (def)
+- `PreparedChat` (class)
+    - `blocked` (def)
+    - `cached_answer` (def)
+- `_scope` (def) - Who can share a cached answer: people allowed the same tools.
+- `prepare` (def) - Screen the input and look for a cached answer (no Gemini quota is used here).
+- `_contents` (def)
+- `_stream_round` (def) - One model turn, streamed.
+- `stream` (def) - The SSE events for a prepared chat.
+
+## services/ai/core/gemini_service.py (404 lines) - Ensure environment variables are loaded immediately from .env
+- `_normalize_ai_model_name` (def) - Normalizes a model name from the environment variable list
+- `get_gemini_fallback_models` (def) - Retrieves and normalizes the list of available Gemini models
+- `is_rotatable_model_error` (def) - Determines if a given exception represents a rate limit, quota exhaustion,
+- `OllamaGenerationResponse` (class) - Shim matching Gemini's response object structure for callers expecting .text.
+    - `__init__` (def)
+    - `__str__` (def)
+- `_extract_prompt_text` (def) - Extracts raw text representation from diverse Gemini SDK contents shapes.
+- `generate_with_llama4` (def) - Fallback generation using Ollama with 'llama4:latest' when Gemini models have no quota.
+- `stream_with_llama4` (def) - Fallback streaming using Ollama with 'llama4:latest' when Gemini models have no quota.
+- `generate_content_with_fallback` (def) - Attempts to generate content using GEMINI_AVAILABLE_MODELS first.
+- `get_gemini_client` (def) - Returns an authenticated Gemini Client instance if GEMINI_API_KEY is configured.
+- `stream_chat_with_gemini_fallback` (def) - Streams chat response with Google Gemini models.
+
+## services/ai/core/model_router.py (98 lines) - Model routing: picks which Gemini models a request tries first, by feature and by how demanding the request is.
+- `Route` (class)
+- `fallback_models` (def) - Every configured Gemini model (GEMINI_AVAILABLE_MODELS), retired ones left out, in the configured order.
+- `is_rotatable_model_error` (def) - A rate limit, exhausted quota, overloaded or retired model: worth trying the next model.
+- `enabled` (def)
+- `tier_models` (def)
+- `base_tier` (def)
+- `route` (def) - The models to try, in order, for this request, and why that tier was chosen.
+
+## services/ai/core/ollama_service.py (641 lines) - City to IATA code mapping
+- `get_ollama_base_url` (def)
+- `get_ollama_model` (def) - Returns 'zena-travel-agent' exclusively for flight explorer,
+- `resolve_airport_code` (def) - Resolves an airport code from city name or 3-letter IATA code.
+- `OllamaService` (class)
+    - `__init__` (def)
+    - `chat` (def) - Sends chat request to Ollama and returns (content, thinking).
+    - `chat_stream` (def) - Streams chat responses from Ollama token by token.
+    - `fast_extract_intent` (def) - Fast, robust heuristic extractor for flight parameters from conversation text.
+    - `extract_intent_with_llm` (def) - Uses fast heuristic extraction first.
+    - `build_travel_agent_prompt` (def) - Builds system prompt and user message list for Ollama travel agent.
+    - `generate_travel_agent_reply` (def) - Generates a natural executive travel assistant response using selected model or zena-travel-agent.
+
+## services/ai/core/semantic_cache.py (205 lines) - Semantic cache: reuses an earlier AI answer when a new question means the same thing, so repeated questions don't spend Gemini quota.
+- `_env_float` (def)
+- `is_enabled` (def)
+- `Hit` (class)
+- `Lookup` (class) - What a lookup learned, so storing the answer afterwards doesn't embed the question again.
+- `normalise` (def)
+- `numbers` (def)
+- `_gemini_client` (def)
+- `_embed` (def)
+- `lookup` (def) - A cached answer to the question, if any.
+- `_lookup` (def)
+- `store` (def) - Cache an answer for the question of an earlier lookup.
+- `clear` (def) - Drop cached answers (one feature's, or all) when what they were built from has changed.
+
+## services/ai/observability/ai_guardrails.py (249 lines) - AI guardrails: screening what goes into the model and redacting personal data from what comes out.
 - `_threshold` (def)
 - `GuardResult` (class)
     - `blocked` (def)
@@ -343,7 +405,7 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
     - `feed` (def)
     - `flush` (def)
 
-## services/ai/ai_observability.py (368 lines) - AI observability: a trace span for every model call, embedding, retrieval, cache lookup, guard check and tool call, plus a prompt log of ...
+## services/ai/observability/ai_observability.py (368 lines) - AI observability: a trace span for every model call, embedding, retrieval, cache lookup, guard check and tool call, plus a prompt log of ...
 - `_env_int` (def)
 - `Span` (class)
 - `_get_queue` (def)
@@ -366,7 +428,7 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
 - `flush` (def) - Write whatever is still queued (on shutdown, before the pool closes).
 - `writer_loop` (def) - Wait for records and write each burst in one batch; hourly (when idle) apply retention.
 
-## services/ai/ai_usage_service.py (141 lines) - AI Usage Limits Caps how often Gemini runs, so one person (or a stuck loop) can't use up the provider quota or run up cost.
+## services/ai/observability/ai_usage_service.py (141 lines) - AI Usage Limits Caps how often Gemini runs, so one person (or a stuck loop) can't use up the provider quota or run up cost.
 - `_env_int` (def)
 - `limit` (def)
 - `per_user_minute` (def)
@@ -377,68 +439,6 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
 - `_count` (def)
 - `reserve` (def) - Record one Gemini call, or raise AiLimitExceeded (HTTP 429) with a message saying when it frees up.
 - `usage_for` (def) - What a person has left, per feature, for showing in the UI.
-
-## services/ai/assistant_chat_service.py (252 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
-- `_get_client` (def)
-- `_sse` (def)
-- `PreparedChat` (class)
-    - `blocked` (def)
-    - `cached_answer` (def)
-- `_scope` (def) - Who can share a cached answer: people allowed the same tools.
-- `prepare` (def) - Screen the input and look for a cached answer (no Gemini quota is used here).
-- `_contents` (def)
-- `_stream_round` (def) - One model turn, streamed.
-- `stream` (def) - The SSE events for a prepared chat.
-
-## services/ai/gemini_service.py (404 lines) - Ensure environment variables are loaded immediately from .env
-- `_normalize_ai_model_name` (def) - Normalizes a model name from the environment variable list
-- `get_gemini_fallback_models` (def) - Retrieves and normalizes the list of available Gemini models
-- `is_rotatable_model_error` (def) - Determines if a given exception represents a rate limit, quota exhaustion,
-- `OllamaGenerationResponse` (class) - Shim matching Gemini's response object structure for callers expecting .text.
-    - `__init__` (def)
-    - `__str__` (def)
-- `_extract_prompt_text` (def) - Extracts raw text representation from diverse Gemini SDK contents shapes.
-- `generate_with_llama4` (def) - Fallback generation using Ollama with 'llama4:latest' when Gemini models have no quota.
-- `stream_with_llama4` (def) - Fallback streaming using Ollama with 'llama4:latest' when Gemini models have no quota.
-- `generate_content_with_fallback` (def) - Attempts to generate content using GEMINI_AVAILABLE_MODELS first.
-- `get_gemini_client` (def) - Returns an authenticated Gemini Client instance if GEMINI_API_KEY is configured.
-- `stream_chat_with_gemini_fallback` (def) - Streams chat response with Google Gemini models.
-
-## services/ai/model_router.py (98 lines) - Model routing: picks which Gemini models a request tries first, by feature and by how demanding the request is.
-- `Route` (class)
-- `fallback_models` (def) - Every configured Gemini model (GEMINI_AVAILABLE_MODELS), retired ones left out, in the configured order.
-- `is_rotatable_model_error` (def) - A rate limit, exhausted quota, overloaded or retired model: worth trying the next model.
-- `enabled` (def)
-- `tier_models` (def)
-- `base_tier` (def)
-- `route` (def) - The models to try, in order, for this request, and why that tier was chosen.
-
-## services/ai/ollama_service.py (641 lines) - City to IATA code mapping
-- `get_ollama_base_url` (def)
-- `get_ollama_model` (def) - Returns 'zena-travel-agent' exclusively for flight explorer,
-- `resolve_airport_code` (def) - Resolves an airport code from city name or 3-letter IATA code.
-- `OllamaService` (class)
-    - `__init__` (def)
-    - `chat` (def) - Sends chat request to Ollama and returns (content, thinking).
-    - `chat_stream` (def) - Streams chat responses from Ollama token by token.
-    - `fast_extract_intent` (def) - Fast, robust heuristic extractor for flight parameters from conversation text.
-    - `extract_intent_with_llm` (def) - Uses fast heuristic extraction first.
-    - `build_travel_agent_prompt` (def) - Builds system prompt and user message list for Ollama travel agent.
-    - `generate_travel_agent_reply` (def) - Generates a natural executive travel assistant response using selected model or zena-travel-agent.
-
-## services/ai/semantic_cache.py (205 lines) - Semantic cache: reuses an earlier AI answer when a new question means the same thing, so repeated questions don't spend Gemini quota.
-- `_env_float` (def)
-- `is_enabled` (def)
-- `Hit` (class)
-- `Lookup` (class) - What a lookup learned, so storing the answer afterwards doesn't embed the question again.
-- `normalise` (def)
-- `numbers` (def)
-- `_gemini_client` (def)
-- `_embed` (def)
-- `lookup` (def) - A cached answer to the question, if any.
-- `_lookup` (def)
-- `store` (def) - Cache an answer for the question of an earlier lookup.
-- `clear` (def) - Drop cached answers (one feature's, or all) when what they were built from has changed.
 
 ## services/duffel/duffel_client.py (292 lines) - Async HTTP client for the Duffel API (backend-only; the access token never leaves this process).
 - `DuffelConfigError` (class) - Configuration is missing or inconsistent (e.g.
@@ -909,18 +909,12 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
 - `refresh_booking` (def)
 - `cancel_booking` (def)
 
-## services/shared/airport_service.py (208 lines) - Common country code to full name mapping
-- `_format_airport` (def) - Formats raw airportsdata entry into application Airport structure.
-- `search_airports` (def) - Searches worldwide airports from airportsdata library.
-- `get_airport_by_code` (def) - Retrieves airport details by 3-letter IATA shortcode.
-- `clean_car_location` (def) - Cleans and standardizes raw Navan car pickup/dropoff locations.
-
-## services/shared/audit_service.py (185 lines) - audit service (shared)
+## services/shared/core/audit_service.py (185 lines) - audit service (shared core)
 - `log_audit_event` (def) - Records an event in the audit_logs table.
 - `log_system_audit_event` (def) - Convenience method for recording system-driven audit actions.
 - `get_audit_logs` (def)
 
-## services/shared/auth_service.py (681 lines) - auth service (shared)
+## services/shared/core/auth_service.py (681 lines) - auth service (shared core)
 - `_update_last_activity_async` (def)
 - `create_access_token` (def)
 - `verify_token` (def)
@@ -944,7 +938,7 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
 - `requireToolAccess` (def)
     - `dependency` (def)
 
-## services/shared/cache_service.py (183 lines) - cache service (shared)
+## services/shared/core/cache_service.py (183 lines) - cache service (shared core)
 - `AsyncInMemoryCache` (class) - Lightweight in-memory cache with TTL expiration, LRU eviction, and key/prefix invalidation.
     - `__init__` (def)
     - `get` (def)
@@ -958,14 +952,14 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
     - `handle_notification` (def)
 - `start_cache_invalidation_listener` (def) - Background worker that listens for PostgreSQL NOTIFY events on CACHE_CHANNEL.
 
-## services/shared/logging_service.py (128 lines) - Structured application logging suitable for container stdout and CloudWatch Logs.
+## services/shared/core/logging_service.py (128 lines) - Structured application logging suitable for container stdout and CloudWatch Logs.
 - `JsonFormatter` (class) - Emit one compact JSON object per line for CloudWatch Logs Insights.
     - `format` (def)
 - `configure_logging` (def) - Configure stdout once; AWS container log drivers collect this stream.
 - `log_background_task_result` (def) - Log a task that exits unexpectedly instead of losing its exception.
 - `asyncio_exception_handler` (def) - Capture detached asyncio failures that would otherwise only reach stderr.
 
-## services/shared/rbac_service.py (702 lines) - Utility for audit logging
+## services/shared/core/rbac_service.py (702 lines) - Utility for audit logging
 - `log_audit` (def)
 - `get_audit_logs` (def)
 - `_public_user` (def)
@@ -994,17 +988,23 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
 - `get_role_permission_groups` (def)
 - `update_role_permission_groups` (def)
 
-## services/shared/service_security_policy.py (247 lines) - Enterprise Application Security & Scope Authorization Policy Defines the strict Application-to-Application Access Matrix (Machine-to-Mach...
+## services/shared/core/service_security_policy.py (247 lines) - Enterprise Application Security & Scope Authorization Policy Defines the strict Application-to-Application Access Matrix (Machine-to-Mach...
 - `require_application_scope` (def) - FastAPI dependency that enforces Application-Level Scope authorization.
     - `_scope_guard` (def)
 - `generate_scoped_outbound_token` (def) - Generates a minimal, scope-restricted token for sending requests to another application.
 
-## services/shared/system_log_service.py (168 lines) - system log service (shared)
+## services/shared/core/system_log_service.py (168 lines) - system log service (shared core)
 - `log_system_event` (def) - Records an operational/diagnostic entry into system_logs.
 - `get_system_logs` (def) - Retrieves system logs with flexible filtering and pagination.
 - `get_system_log_stats` (def) - Returns high-level statistics of system logs.
 
-## services/shared/vehicle_specs_library.py (285 lines) - NHTSA Public vPIC API (U.S.
+## services/shared/reference/airport_service.py (208 lines) - Common country code to full name mapping
+- `_format_airport` (def) - Formats raw airportsdata entry into application Airport structure.
+- `search_airports` (def) - Searches worldwide airports from airportsdata library.
+- `get_airport_by_code` (def) - Retrieves airport details by 3-letter IATA shortcode.
+- `clean_car_location` (def) - Cleans and standardizes raw Navan car pickup/dropoff locations.
+
+## services/shared/reference/vehicle_specs_library.py (285 lines) - NHTSA Public vPIC API (U.S.
 - `generate_dynamic_seat_layout` (def) - Dynamically generates row-by-row seat matrix for ANY vehicle based on seat count.
 - `query_nhtsa_vin` (def) - Queries the official U.S.
 - `query_nhtsa_make_models` (def) - Queries NHTSA for all registered models of a given Make.
@@ -1037,7 +1037,7 @@ How to use: check `.agents/project-index.md` first to locate the file, then insp
 - `ai_refine_receipt_data` (def) - Refines and corrects receipt OCR data using Gemini 2.5 Flash, Ollama, or AI NLP reasoning.
 - `_extract_with_local_heuristics` (def) - Robust pattern-matching engine for receipt filenames, text streams, and Tesseract OCR text.
 
-## services/travel/travel_service.py (1488 lines) - travel service (travel)
+## services/travel/travel_service.py (1514 lines) - travel service (travel)
 - `_format_row` (def)
 - `_format_rows` (def)
 - `get_dashboard_summary` (def)

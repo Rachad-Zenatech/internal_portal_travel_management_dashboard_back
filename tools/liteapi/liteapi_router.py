@@ -12,7 +12,7 @@ from models.liteapi.liteapi_model import BookRequest, CancelRequest, HotelSearch
 from services.liteapi import liteapi_service as svc
 from services.liteapi import liteapi_webhook_service as hooks
 from services.microsoft_graph.graph_service import search_user_profiles
-from services.shared.auth_service import get_current_user_id_dependency
+from services.shared.core.auth_service import get_current_user_id_dependency
 
 logger = logging.getLogger("liteapi_router")
 

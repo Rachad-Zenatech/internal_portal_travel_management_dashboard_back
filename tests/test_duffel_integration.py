@@ -364,7 +364,7 @@ class ServiceTestCase(unittest.IsolatedAsyncioTestCase):
                           "total": {"amount": "233.79", "currency": "USD"}, "environment": "test",
                           "owner_user_id": str(self.user), "booked_by_user_id": str(self.user), "supplier_reference": "ABC"}))
         self.persist_mock = self.persist.start()
-        self.audit = patch("services.shared.audit_service.log_audit_event", AsyncMock())
+        self.audit = patch("services.shared.core.audit_service.log_audit_event", AsyncMock())
         self.audit.start()
 
     def tearDown(self):

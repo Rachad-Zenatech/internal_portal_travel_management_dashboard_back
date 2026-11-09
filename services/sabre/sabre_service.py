@@ -125,7 +125,7 @@ def _guard() -> None:
 # Authorization
 # ---------------------------------------------------------------------------
 async def has_admin_action(user_id: UUID, action: str) -> bool:
-    from services.shared.auth_service import user_can_access_page
+    from services.shared.core.auth_service import user_can_access_page
     return bool(await user_can_access_page(user_id, ADMIN_PAGE_CODE, action))
 
 

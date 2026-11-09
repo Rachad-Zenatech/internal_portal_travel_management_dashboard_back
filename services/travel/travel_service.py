@@ -837,7 +837,7 @@ async def save_global_stipend_setup(event_id: UUID, data: GlobalStipendSetupRequ
              data.currency, data.destination_tier, data.payment_method,
              data.notes)
 
-        from services.shared.cache_service import emit_cache_invalidation
+        from services.shared.core.cache_service import emit_cache_invalidation
         await emit_cache_invalidation(scope="travel_stipends", key=str(event_id))
 
         return {"success": True, "event_id": str(event_id)}
@@ -876,7 +876,7 @@ async def save_custom_stipend_change(data: CustomStipendChangeRequest) -> Dict[s
                  data.daily_rate, data.total_days, calc_total,
                  data.currency, data.destination_tier, data.payment_method, data.notes)
         result = _format_row(row)
-        from services.shared.cache_service import emit_cache_invalidation
+        from services.shared.core.cache_service import emit_cache_invalidation
         await emit_cache_invalidation(scope="travel_stipends", key=str(data.event_id))
         return result
 

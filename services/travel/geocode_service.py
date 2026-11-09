@@ -47,7 +47,7 @@ async def geocode_places(queries: List[str]) -> Dict[str, Optional[GeoPoint]]:
     if missing:
         _queued.extend(missing)
         if _worker is None or _worker.done():
-            from services.shared.logging_service import log_background_task_result
+            from services.shared.core.logging_service import log_background_task_result
             _worker = asyncio.create_task(_drain_queue())
             _worker.add_done_callback(lambda t: log_background_task_result(t, "geocode-cache-fill"))
     return results

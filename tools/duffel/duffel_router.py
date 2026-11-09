@@ -25,7 +25,7 @@ from models.duffel.duffel_model import (
 from services.duffel import duffel_service as svc
 from services.duffel import duffel_webhook_service as hooks
 from services.microsoft_graph.graph_service import search_user_profiles
-from services.shared.auth_service import get_current_user_id_dependency
+from services.shared.core.auth_service import get_current_user_id_dependency
 
 logger = logging.getLogger("duffel_router")
 

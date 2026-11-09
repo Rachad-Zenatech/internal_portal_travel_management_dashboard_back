@@ -28,7 +28,7 @@ from models.travel.travel_models import (
 )
 from models.notifications.notification_model import NotificationCreate
 from services.notifications.notification_service import create_notification, create_notifications_for_users
-from services.shared.vehicle_specs_library import lookup_vehicle_specs, query_nhtsa_make_models, generate_dynamic_seat_layout
+from services.shared.reference.vehicle_specs_library import lookup_vehicle_specs, query_nhtsa_make_models, generate_dynamic_seat_layout
 from services.travel.travel_service import (
     get_all_budgets,
     get_budget_detail,
@@ -71,9 +71,9 @@ from services.travel.travel_service import (
     LoyaltyProgramIn,
 )
 from services.navan.navan_service import get_all_trips_grouped, sync_navan_to_database, parse_flight_legs
-from services.shared.airport_service import clean_car_location
+from services.shared.reference.airport_service import clean_car_location
 from services.navan.acriss_mapping import resolve_acriss_vehicle
-from services.shared.auth_service import get_current_user_id_dependency
+from services.shared.core.auth_service import get_current_user_id_dependency
 from services.travel.visibility_service import get_visibility_context, visible_event_ids, redact_for_ceo
 
 logger = logging.getLogger(__name__)
@@ -1340,7 +1340,7 @@ async def batch_upload_and_extract_receipts(
 
     if auto_save_draft and successful_items:
         try:
-            from services.shared.cache_service import emit_cache_invalidation
+            from services.shared.core.cache_service import emit_cache_invalidation
             await emit_cache_invalidation(scope="receipts", key="*")
         except Exception as e:
             logger.debug(f"Cache invalidation notice: {e}")
@@ -1471,7 +1471,7 @@ async def create_receipt(payload: TravelReceiptCreate):
         payload.attendees,
     )
     try:
-        from services.shared.cache_service import emit_cache_invalidation
+        from services.shared.core.cache_service import emit_cache_invalidation
         await emit_cache_invalidation(scope="receipts", key=str(r_id))
     except Exception as e:
         logger.debug(f"Cache invalidation notice: {e}")
@@ -1774,7 +1774,7 @@ async def update_receipt(receipt_id: UUID, payload: dict):
         t_date,
     )
     try:
-        from services.shared.cache_service import emit_cache_invalidation
+        from services.shared.core.cache_service import emit_cache_invalidation
         await emit_cache_invalidation(scope="receipts", key=str(receipt_id))
     except Exception as e:
         logger.debug(f"Cache invalidation notice: {e}")
@@ -1829,7 +1829,7 @@ async def download_receipt_attachment(receipt_id: UUID, inline: bool = Query(Fal
 async def delete_receipt(receipt_id: UUID):
     await execute("DELETE FROM travel_receipts WHERE id = $1", receipt_id)
     try:
-        from services.shared.cache_service import emit_cache_invalidation
+        from services.shared.core.cache_service import emit_cache_invalidation
         await emit_cache_invalidation(scope="receipts", key=str(receipt_id))
     except Exception as e:
         logger.debug(f"Cache invalidation notice: {e}")

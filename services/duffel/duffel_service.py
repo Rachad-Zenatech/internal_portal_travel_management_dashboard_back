@@ -104,7 +104,7 @@ def _config_guard() -> None:
 # Authorization
 # ---------------------------------------------------------------------------
 async def has_admin_action(user_id: UUID, action: str) -> bool:
-    from services.shared.auth_service import user_can_access_page
+    from services.shared.core.auth_service import user_can_access_page
     return bool(await user_can_access_page(user_id, ADMIN_PAGE_CODE, action))
 
 
@@ -292,7 +292,7 @@ async def search_locations(query: str) -> List[Dict[str, Any]]:
                     })
         except Exception as exc:  # geocoder is optional; fall through to airports
             logger.warning("Geocoder lookup failed: %s", type(exc).__name__)
-    from services.shared.airport_service import _RAW_AIRPORTS, search_airports
+    from services.shared.reference.airport_service import _RAW_AIRPORTS, search_airports
     for a in search_airports(q, limit=8):
         raw = _RAW_AIRPORTS.get(a["iata"]) or {}
         if raw.get("lat") is not None and raw.get("lon") is not None:
@@ -912,7 +912,7 @@ async def _persist_booking(attempt_id: UUID, norm: Dict[str, Any], raw: Dict[str
 async def _after_create(user_id: UUID, booking: Dict[str, Any], client_ip: Optional[str]) -> None:
     """Audit + notification run only after state is durable; their failure never affects the booking."""
     try:
-        from services.shared.audit_service import log_audit_event
+        from services.shared.core.audit_service import log_audit_event
         await log_audit_event(
             "duffel_booking", booking["id"], "create", user_id=user_id, ip_address=client_ip,
             new_value={"product": booking["product_type"], "duffel_id": booking["duffel_id"],
@@ -1213,7 +1213,7 @@ async def pay_hold(user_id: UUID, booking_id: UUID, req: PayHoldRequest) -> Dict
     fresh_row = await fetch_one("SELECT * FROM duffel_bookings WHERE id=$1", booking_id)
     view, _ = await sync_booking_row(fresh_row, "app", user_id)
     try:
-        from services.shared.audit_service import log_audit_event
+        from services.shared.core.audit_service import log_audit_event
         await log_audit_event("duffel_booking", booking_id, "pay_hold", user_id=user_id,
                               new_value={"amount": str(cur_total), "currency": view["total"]["currency"]})
     except Exception:
@@ -1334,7 +1334,7 @@ async def confirm_cancellation(user_id: UUID, booking_id: UUID, req: CancelConfi
     await _log_history(booking_id, "cancellation_confirmed" if ok else "cancellation_unverified", row["booking_status"],
                        user_id, {"refund": dm.money(canc["refund_amount"], canc["refund_currency"])})
     try:
-        from services.shared.audit_service import log_audit_event
+        from services.shared.core.audit_service import log_audit_event
         await log_audit_event("duffel_booking", booking_id, "cancel", user_id=user_id, ip_address=client_ip,
                               new_value={"confirmed_cancelled": ok, "product": product,
                                          "refund": dm.money(canc["refund_amount"], canc["refund_currency"])})

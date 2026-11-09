@@ -22,7 +22,7 @@ from services.navan.navan_client import (
     get_group_events,
     _extract_attendees_from_booking,
 )
-from services.shared.airport_service import clean_car_location
+from services.shared.reference.airport_service import clean_car_location
 from services.navan.acriss_mapping import resolve_acriss_vehicle
 
 logger = logging.getLogger(__name__)

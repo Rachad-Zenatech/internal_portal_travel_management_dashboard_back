@@ -35,15 +35,15 @@ For detailed function and route definitions, see `.agents/code-map.md`.
 - postgresql_db/schemas/setup_trip_schedule_schema.py (154 lines) - setup trip schedule schema (schemas)
 - postgresql_db/schemas/setup_vehicle_library_schema.py (495 lines) - setup vehicle library schema (schemas)
 - scripts/migrate_notifications.py (19 lines) - migrate notifications
-- server.py (648 lines) - server
-- services/ai/ai_guardrails.py (249 lines) - AI guardrails: screening what goes into the model and redacting personal data from what comes out.
-- services/ai/ai_observability.py (368 lines) - AI observability: a trace span for every model call, embedding, retrieval, cache lookup, guard check and tool call, plus a prompt log of ...
-- services/ai/ai_usage_service.py (141 lines) - AI Usage Limits Caps how often Gemini runs, so one person (or a stuck loop) can't use up the provider quota or run up cost.
-- services/ai/assistant_chat_service.py (252 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
-- services/ai/gemini_service.py (404 lines) - Ensure environment variables are loaded immediately from .env
-- services/ai/model_router.py (98 lines) - Model routing: picks which Gemini models a request tries first, by feature and by how demanding the request is.
-- services/ai/ollama_service.py (641 lines) - City to IATA code mapping
-- services/ai/semantic_cache.py (205 lines) - Semantic cache: reuses an earlier AI answer when a new question means the same thing, so repeated questions don't spend Gemini quota.
+- server.py (649 lines) - server
+- services/ai/core/assistant_chat_service.py (254 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
+- services/ai/core/gemini_service.py (404 lines) - Ensure environment variables are loaded immediately from .env
+- services/ai/core/model_router.py (98 lines) - Model routing: picks which Gemini models a request tries first, by feature and by how demanding the request is.
+- services/ai/core/ollama_service.py (641 lines) - City to IATA code mapping
+- services/ai/core/semantic_cache.py (205 lines) - Semantic cache: reuses an earlier AI answer when a new question means the same thing, so repeated questions don't spend Gemini quota.
+- services/ai/observability/ai_guardrails.py (249 lines) - AI guardrails: screening what goes into the model and redacting personal data from what comes out.
+- services/ai/observability/ai_observability.py (368 lines) - AI observability: a trace span for every model call, embedding, retrieval, cache lookup, guard check and tool call, plus a prompt log of ...
+- services/ai/observability/ai_usage_service.py (141 lines) - AI Usage Limits Caps how often Gemini runs, so one person (or a stuck loop) can't use up the provider quota or run up cost.
 - services/duffel/duffel_client.py (292 lines) - Async HTTP client for the Duffel API (backend-only; the access token never leaves this process).
 - services/duffel/duffel_mapping.py (590 lines) - Pure mapping helpers: Duffel payloads -> application-owned shapes.
 - services/duffel/duffel_service.py (1419 lines) - Duffel travel booking service: flights, stays (hotels) and cars.
@@ -66,19 +66,19 @@ For detailed function and route definitions, see `.agents/code-map.md`.
 - services/sabre/sabre_client.py (252 lines) - Async HTTP client for the Sabre REST APIs, CERT (sandbox) environment only.
 - services/sabre/sabre_flight_mapper.py (147 lines) - Maps Sabre Bargain Finder Max (v5 grouped response) into application-owned flight offers.
 - services/sabre/sabre_service.py (662 lines) - Sabre sandbox (CERT) service: lookups, flight search and bookings.
-- services/shared/airport_service.py (208 lines) - Common country code to full name mapping
-- services/shared/audit_service.py (185 lines) - audit service (shared)
-- services/shared/auth_service.py (681 lines) - auth service (shared)
-- services/shared/cache_service.py (183 lines) - cache service (shared)
-- services/shared/logging_service.py (128 lines) - Structured application logging suitable for container stdout and CloudWatch Logs.
-- services/shared/rbac_service.py (702 lines) - Utility for audit logging
-- services/shared/service_security_policy.py (247 lines) - Enterprise Application Security & Scope Authorization Policy Defines the strict Application-to-Application Access Matrix (Machine-to-Mach...
-- services/shared/system_log_service.py (168 lines) - system log service (shared)
-- services/shared/vehicle_specs_library.py (285 lines) - NHTSA Public vPIC API (U.S.
+- services/shared/core/audit_service.py (185 lines) - audit service (shared core)
+- services/shared/core/auth_service.py (681 lines) - auth service (shared core)
+- services/shared/core/cache_service.py (183 lines) - cache service (shared core)
+- services/shared/core/logging_service.py (128 lines) - Structured application logging suitable for container stdout and CloudWatch Logs.
+- services/shared/core/rbac_service.py (702 lines) - Utility for audit logging
+- services/shared/core/service_security_policy.py (247 lines) - Enterprise Application Security & Scope Authorization Policy Defines the strict Application-to-Application Access Matrix (Machine-to-Mach...
+- services/shared/core/system_log_service.py (168 lines) - system log service (shared core)
+- services/shared/reference/airport_service.py (208 lines) - Common country code to full name mapping
+- services/shared/reference/vehicle_specs_library.py (285 lines) - NHTSA Public vPIC API (U.S.
 - services/travel/currency_service.py (155 lines) - Currency reference service powered by the country-currencies python library.
 - services/travel/geocode_service.py (93 lines) - Place-name geocoding backed by the geocode_cache table.
 - services/travel/receipt_extractor.py (789 lines) - services/travel/receipt_extractor.py Intelligent Receipt & Invoice Extraction Engine for Travel Management.
-- services/travel/travel_service.py (1488 lines) - travel service (travel)
+- services/travel/travel_service.py (1514 lines) - travel service (travel)
 - services/travel/visibility_service.py (49 lines) - Role-aware data visibility for travel endpoints.
 - tests/test_duffel_integration.py (892 lines) - Tests for the Duffel travel booking integration.
 - tests/test_navan_integration.py (259 lines) - Unit tests for Navan Travel & Expense API Integration.

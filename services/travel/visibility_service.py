@@ -6,7 +6,7 @@ from typing import Any, Dict, Optional
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from services.shared.auth_service import get_my_permissions
+from services.shared.core.auth_service import get_my_permissions
 from postgresql_db.database import fetch_all
 
 

@@ -416,7 +416,7 @@ Return ONLY valid raw JSON without any markdown formatting or code blocks.
             contents.append(types.Part.from_bytes(data=file_bytes, mime_type=mime_type))
         contents.append(prompt)
 
-        from services.ai.gemini_service import generate_content_with_fallback
+        from services.ai.core.gemini_service import generate_content_with_fallback
         response = await generate_content_with_fallback(
             client=client,
             contents=contents,
@@ -718,7 +718,7 @@ RULES:
 4. Extract 'receipt_number' from Order #, Ref #, Check #, or Invoice #.
 Return ONLY valid JSON without markdown fences.
 """
-            from services.ai.gemini_service import generate_content_with_fallback
+            from services.ai.core.gemini_service import generate_content_with_fallback
             response = await generate_content_with_fallback(
                 client=gemini_client,
                 contents=[prompt],

@@ -30,7 +30,7 @@ async def create_notification(data: NotificationCreate) -> NotificationResponse:
         RETURNING *
     """
     # System-generated: the recipient is usually another user, so insert (and RETURNING) outside the caller's RLS identity
-    from services.shared.auth_service import current_user_id_ctx
+    from services.shared.core.auth_service import current_user_id_ctx
     ctx_token = current_user_id_ctx.set(None)
     try:
         row = await execute(
@@ -65,7 +65,7 @@ async def create_notifications_for_users(data: NotificationCreate, user_ids: Lis
         SELECT unnest($1::text[]), $2, $3, $4, $5, $6, $7, $8, $9, $10, false, now()
         RETURNING *
     """
-    from services.shared.auth_service import current_user_id_ctx
+    from services.shared.core.auth_service import current_user_id_ctx
     ctx_token = current_user_id_ctx.set(None)
     try:
         rows = await fetch_all(
