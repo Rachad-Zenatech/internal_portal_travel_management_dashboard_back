@@ -527,6 +527,19 @@ async def disburse_stipend(stipend_id: UUID) -> Optional[Dict[str, Any]]:
         s_dict = _format_row(row)
         if s_dict.get("event_id"):
             s_dict["event_title"] = await conn.fetchval("SELECT title FROM travel_events WHERE id = $1", UUID(s_dict["event_id"]))
+        
+        # Emit domain event via RabbitMQ and MQTT
+        try:
+            from services.notifications.rabbitmq_service import rabbitmq_manager
+            asyncio.create_task(rabbitmq_manager.publish_travel_event("stipend.disbursed", s_dict))
+        except Exception:
+            pass
+        try:
+            from services.notifications.mqtt_presence import publish_travel_event
+            publish_travel_event("travel/stipends/disbursed", s_dict)
+        except Exception:
+            pass
+
         return s_dict
 
 async def delete_stipend(stipend_id: UUID) -> bool:
@@ -909,7 +922,20 @@ async def approve_single_stipend(stipend_id: UUID, approved_by: Optional[str] = 
             WHERE id = $2
             RETURNING *
         """, approved_by, stipend_id)
-        return _format_row(row) if row else None
+        if not row:
+            return None
+        res = _format_row(row)
+        try:
+            from services.notifications.rabbitmq_service import rabbitmq_manager
+            asyncio.create_task(rabbitmq_manager.publish_travel_event("stipend.approved", res))
+        except Exception:
+            pass
+        try:
+            from services.notifications.mqtt_presence import publish_travel_event
+            publish_travel_event("travel/stipends/approved", res)
+        except Exception:
+            pass
+        return res
 
 
 async def reject_single_stipend(stipend_id: UUID, reason: Optional[str] = None) -> Optional[Dict[str, Any]]:
