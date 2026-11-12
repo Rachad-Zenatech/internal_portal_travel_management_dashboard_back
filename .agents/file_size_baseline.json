@@ -1,0 +1,81 @@
+{
+  "limit": 500,
+  "files": {
+    "models/travel/travel_models.py": {
+      "max_lines": 783,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "server.py": {
+      "max_lines": 648,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/ai/core/ollama_service.py": {
+      "max_lines": 640,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/duffel/duffel_mapping.py": {
+      "max_lines": 589,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/duffel/duffel_service.py": {
+      "max_lines": 1418,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/flights/flight_collector_service.py": {
+      "max_lines": 585,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/flights/flight_session_service.py": {
+      "max_lines": 590,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/liteapi/liteapi_service.py": {
+      "max_lines": 526,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/navan/navan_client.py": {
+      "max_lines": 1130,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/navan/navan_service.py": {
+      "max_lines": 2038,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/sabre/sabre_service.py": {
+      "max_lines": 661,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/shared/core/auth_service.py": {
+      "max_lines": 680,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/shared/core/rbac_service.py": {
+      "max_lines": 701,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/travel/receipt_extractor.py": {
+      "max_lines": 788,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "services/travel/travel_service.py": {
+      "max_lines": 1513,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "tests/test_duffel_integration.py": {
+      "max_lines": 891,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "tests/test_sabre_integration.py": {
+      "max_lines": 616,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "tools/navan/navan_router.py": {
+      "max_lines": 925,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    },
+    "tools/travel/travel_router.py": {
+      "max_lines": 2738,
+      "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    }
+  }
+}
