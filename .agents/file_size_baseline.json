@@ -1,5 +1,9 @@
 {
   "limit": 500,
+  "block_limits": {
+    "jsx_return": 80,
+    "py_function": 120
+  },
   "files": {
     "models/travel/travel_models.py": {
       "max_lines": 783,
@@ -76,6 +80,96 @@
     "tools/travel/travel_router.py": {
       "max_lines": 2738,
       "reason": "Over the limit when the check was introduced; split it when you next work on it."
+    }
+  },
+  "blocks": {
+    "postgresql_db/schemas/setup_pbac_schema.py#setup": {
+      "max_lines": 388,
+      "kind": "py_function"
+    },
+    "server.py#lifespan": {
+      "max_lines": 157,
+      "kind": "py_function"
+    },
+    "services/ai/core/ollama_service.py#OllamaService.fast_extract_intent": {
+      "max_lines": 198,
+      "kind": "py_function"
+    },
+    "services/duffel/duffel_service.py#book": {
+      "max_lines": 130,
+      "kind": "py_function"
+    },
+    "services/flights/flight_collector_service.py#_extract_playwright_sync": {
+      "max_lines": 430,
+      "kind": "py_function"
+    },
+    "services/flights/flight_session_service.py#create_booking_session": {
+      "max_lines": 122,
+      "kind": "py_function"
+    },
+    "services/navan/navan_client.py#NavanClient.fetch_bookings": {
+      "max_lines": 125,
+      "kind": "py_function"
+    },
+    "services/navan/navan_client.py#NavanClient.request": {
+      "max_lines": 134,
+      "kind": "py_function"
+    },
+    "services/navan/navan_service.py#get_all_trips_grouped": {
+      "max_lines": 330,
+      "kind": "py_function"
+    },
+    "services/navan/navan_service.py#parse_flight_legs": {
+      "max_lines": 228,
+      "kind": "py_function"
+    },
+    "services/navan/navan_service.py#sync_navan_to_database": {
+      "max_lines": 535,
+      "kind": "py_function"
+    },
+    "services/navan/navan_service.py#sync_navan_user_directory": {
+      "max_lines": 195,
+      "kind": "py_function"
+    },
+    "services/shared/core/audit_service.py#get_audit_logs": {
+      "max_lines": 122,
+      "kind": "py_function"
+    },
+    "services/shared/core/auth_service.py#upsertMicrosoftUser": {
+      "max_lines": 162,
+      "kind": "py_function"
+    },
+    "services/travel/receipt_extractor.py#parse_receipt_text_ai": {
+      "max_lines": 211,
+      "kind": "py_function"
+    },
+    "services/travel/receipt_extractor.py#verify_receipt_discounts_and_totals": {
+      "max_lines": 131,
+      "kind": "py_function"
+    },
+    "services/travel/travel_service.py#get_stipends_events_overview": {
+      "max_lines": 229,
+      "kind": "py_function"
+    },
+    "tools/navan/navan_router.py#get_navan_bookings": {
+      "max_lines": 124,
+      "kind": "py_function"
+    },
+    "tools/shared/search.py#global_search": {
+      "max_lines": 147,
+      "kind": "py_function"
+    },
+    "tools/travel/travel_router.py#batch_upload_and_extract_receipts": {
+      "max_lines": 152,
+      "kind": "py_function"
+    },
+    "tools/travel/travel_router.py#check_in_to_vehicle": {
+      "max_lines": 165,
+      "kind": "py_function"
+    },
+    "tools/travel/travel_router.py#dashboard_summary": {
+      "max_lines": 153,
+      "kind": "py_function"
     }
   }
 }
