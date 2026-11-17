@@ -16,28 +16,28 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
 - `_stream_round` (def) L132 - One model turn, streamed.
 - `stream` (def) L186 - The SSE events for a prepared chat.
 
-## services/ai/core/gemini_service.py (404 lines) - Ensure environment variables are loaded immediately from .env
-- `_normalize_ai_model_name` (def) L50 - Normalizes a model name from the environment variable list
-- `get_gemini_fallback_models` (def) L62 - Retrieves and normalizes the list of available Gemini models
-- `is_rotatable_model_error` (def) L98 - Determines if a given exception represents a rate limit, quota exhaustion,
-- `OllamaGenerationResponse` (class) L129 - Shim matching Gemini's response object structure for callers expecting .text.
-    - `__init__` (def) L131
-    - `__str__` (def) L134
-- `_extract_prompt_text` (def) L138 - Extracts raw text representation from diverse Gemini SDK contents shapes.
-- `generate_with_llama4` (def) L164 - Fallback generation using Ollama with 'llama4:latest' when Gemini models have no quota.
-- `stream_with_llama4` (def) L199 - Fallback streaming using Ollama with 'llama4:latest' when Gemini models have no quota.
-- `generate_content_with_fallback` (def) L268 - Attempts to generate content using GEMINI_AVAILABLE_MODELS first.
-- `get_gemini_client` (def) L336 - Returns an authenticated Gemini Client instance if GEMINI_API_KEY is configured.
-- `stream_chat_with_gemini_fallback` (def) L348 - Streams chat response with Google Gemini models.
+## services/ai/core/gemini_service.py (409 lines) - Ensure environment variables are loaded immediately from .env
+- `without_retired` (def) L62 - Return models that are not retired, preserving order (or original list if all are retired).
+- `_normalize_ai_model_name` (def) L68 - Normalizes a model name from the environment variable list
+- `get_gemini_fallback_models` (def) L80 - Retrieves and normalizes the list of available Gemini models
+- `is_rotatable_model_error` (def) L117 - Determines if a given exception represents a rate limit, quota exhaustion,
+- `OllamaGenerationResponse` (class) L134 - Shim matching Gemini's response object structure for callers expecting .text.
+    - `__init__` (def) L136
+    - `__str__` (def) L139
+- `_extract_prompt_text` (def) L143 - Extracts raw text representation from diverse Gemini SDK contents shapes.
+- `generate_with_llama4` (def) L169 - Fallback generation using Ollama with 'llama4:latest' when Gemini models have no quota.
+- `stream_with_llama4` (def) L204 - Fallback streaming using Ollama with 'llama4:latest' when Gemini models have no quota.
+- `generate_content_with_fallback` (def) L273 - Attempts to generate content using GEMINI_AVAILABLE_MODELS first.
+- `get_gemini_client` (def) L341 - Returns an authenticated Gemini Client instance if GEMINI_API_KEY is configured.
+- `stream_chat_with_gemini_fallback` (def) L353 - Streams chat response with Google Gemini models.
 
-## services/ai/core/model_router.py (98 lines) - Model routing: picks which Gemini models a request tries first, by feature and by how demanding the request is.
-- `Route` (class) L45
-- `fallback_models` (def) L51 - Every configured Gemini model (GEMINI_AVAILABLE_MODELS), retired ones left out, in the configured order.
-- `is_rotatable_model_error` (def) L59 - A rate limit, exhausted quota, overloaded or retired model: worth trying the next model.
-- `enabled` (def) L68
-- `tier_models` (def) L72
-- `base_tier` (def) L77
-- `route` (def) L82 - The models to try, in order, for this request, and why that tier was chosen.
+## services/ai/core/model_router.py (85 lines) - Model routing: picks which Gemini models a request tries first, by feature and by how demanding the request is.
+- `Route` (class) L44
+- `fallback_models` (def) L50 - Every configured Gemini model (GEMINI_AVAILABLE_MODELS), retired ones left out, in priority order.
+- `enabled` (def) L55
+- `tier_models` (def) L59
+- `base_tier` (def) L64
+- `route` (def) L69 - The models to try, in order, for this request, and why that tier was chosen.
 
 ## services/ai/core/ollama_service.py (641 lines) - City to IATA code mapping
 - `get_ollama_base_url` (def) L75

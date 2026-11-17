@@ -27,6 +27,9 @@ DEPRECATED_OR_NON_TEXT_MODELS = {
     "gemini-1.5-pro",
     "gemini-1.0-pro",
     "gemini-2.5-pro",
+    # Google answers these with 404 ("no longer available to new users"); trying them only wastes a call and a wait.
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
     "gemini-embedding-1",
     "gemini-embedding-2",
     "imagen-4-generate",
@@ -45,6 +48,21 @@ DEPRECATED_OR_NON_TEXT_MODELS = {
     "nano-banana-2",
     "nano-banana-2-lite",
 }
+
+DEPRECATED_MODELS = DEPRECATED_OR_NON_TEXT_MODELS
+
+_ROTATABLE_MESSAGES = (
+    "404", "not found", "no longer available", "not available",
+    "429", "503", "504", "resource_exhausted", "quota exceeded",
+    "too many requests", "unavailable", "high demand", "deadline_exceeded",
+    "deadline expired", "timed out", "is not supported", "invalid model", "deprecated",
+)
+
+
+def without_retired(models):
+    """Return models that are not retired, preserving order (or original list if all are retired)."""
+    kept = [m for m in models if m.strip().lower() not in DEPRECATED_MODELS]
+    return kept or list(models)
 
 
 def _normalize_ai_model_name(name: str) -> str:
@@ -66,7 +84,7 @@ def get_gemini_fallback_models() -> List[str]:
     """
     models_str = os.getenv(
         "GEMINI_AVAILABLE_MODELS",
-        "Gemini 2.5 Flash,Gemini 3.5 Flash,Gemini 2.5 Flash Lite,Gemini 3.1 Flash Lite,Gemini 3 Flash,Gemini 3.1 Pro"
+        "gemini-3-flash-preview,gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-3.1-pro-preview",
     )
     raw_models = [_normalize_ai_model_name(m) for m in models_str.split(",") if m.strip()]
 
@@ -80,11 +98,12 @@ def get_gemini_fallback_models() -> List[str]:
             valid_candidates.append(m)
 
     priority_order = [
-        "gemini-2.5-flash",
-        "gemini-3.5-flash",
-        "gemini-2.5-flash-lite",
+        "gemini-3-flash-preview",
         "gemini-3.1-flash-lite",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
         "gemini-3-flash",
+        "gemini-3.1-pro-preview",
         "gemini-3.1-pro",
     ]
     ordered = [m for m in priority_order if m in valid_candidates]
@@ -92,38 +111,24 @@ def get_gemini_fallback_models() -> List[str]:
         if m not in ordered:
             ordered.append(m)
 
-    return ordered or ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite"]
+    return ordered or ["gemini-3-flash-preview", "gemini-3.1-flash-lite"]
 
 
 def is_rotatable_model_error(e: Exception) -> bool:
     """
     Determines if a given exception represents a rate limit, quota exhaustion,
-    temporary service spike, or deprecated/unavailable model (400 / 404 / 429 / 503).
+    temporary service spike, timeout, or deprecated/unavailable model (404 / 503 / 504 / 429).
     """
     if isinstance(e, errors.APIError):
         code = getattr(e, "code", getattr(e, "status", None))
-        if code in (400, 404, 429, 503):
+        if code in (400, 404, 429, 503, 504):
             return True
 
-        msg = str(e).lower()
-        if any(k in msg for k in [
-            "404", "not found", "no longer available", "not available",
-            "429", "503", "resource_exhausted", "quota exceeded",
-            "too many requests", "unavailable", "high demand",
-            "is not supported", "invalid model", "deprecated"
-        ]):
-            return True
-
-    msg = str(e).lower()
-    if any(k in msg for k in [
-        "404", "not found", "no longer available", "not available",
-        "429", "503", "resource_exhausted", "quota exceeded",
-        "too many requests", "unavailable", "high demand",
-        "is not supported", "invalid model", "deprecated"
-    ]):
+    if isinstance(e, TimeoutError) or "Timeout" in type(e).__name__:
         return True
 
-    return False
+    msg = str(e).lower()
+    return any(k in msg for k in _ROTATABLE_MESSAGES)
 
 
 class OllamaGenerationResponse:
