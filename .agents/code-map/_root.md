@@ -4,23 +4,23 @@
 
 Each symbol shows its start line (`L<n>`); read from there to the next symbol's line, not the whole file.
 
-## server.py (649 lines) - server
-- `_graph_background_sync_enabled` (def) L68
-- `_env_flag` (def) L72
-- `lifespan` (def) L77
-- `MessageItem` (class) L264
-- `ChatRequest` (class) L268
-- `ai_chat` (def) L277 [POST /ai/chat]
-- `root` (def) L323 [GET /]
-- `health_live` (def) L327 [GET /health/live]
-- `health_ready` (def) L331 [GET /health/ready]
-- `integration_status` (def) L340 [GET /api/integration-status, GET /api/integration/status]
-- `navan_all_trips_proxy` (def) L395 [GET /api/travel/all-trips, GET /api/travel/trips-events, GET /api/travel/events, GET /api/events, GET /api/group-travel, GET /api/group-travel/list, GET /api/v2/user/travel-events, GET /api/navan/all-trips, GET /api/navan/trips-events]
-- `_sweep_rate_buckets` (def) L439
-- `_client_ip` (def) L443
-- `_session_identity` (def) L449
-- `rate_limit` (def) L462
-- `security_headers` (def) L528
-- `_slow_request_threshold_ms` (def) L543
-- `_should_log_request_completion` (def) L552
-- `request_observability` (def) L558
+## server.py (647 lines) - server
+- `_graph_background_sync_enabled` (def) L66
+- `_env_flag` (def) L70
+- `lifespan` (def) L75
+- `MessageItem` (class) L262
+- `ChatRequest` (class) L266
+- `ai_chat` (def) L275 [POST /ai/chat]
+- `root` (def) L321 [GET /]
+- `health_live` (def) L325 [GET /health/live]
+- `health_ready` (def) L329 [GET /health/ready]
+- `integration_status` (def) L338 [GET /api/integration-status, GET /api/integration/status]
+- `navan_all_trips_proxy` (def) L393 [GET /api/travel/all-trips, GET /api/travel/trips-events, GET /api/travel/events, GET /api/events, GET /api/group-travel, GET /api/group-travel/list, GET /api/v2/user/travel-events, GET /api/navan/all-trips, GET /api/navan/trips-events]
+- `_sweep_rate_buckets` (def) L437
+- `_client_ip` (def) L441
+- `_session_identity` (def) L447
+- `rate_limit` (def) L460
+- `security_headers` (def) L526
+- `_slow_request_threshold_ms` (def) L541
+- `_should_log_request_completion` (def) L550
+- `request_observability` (def) L556

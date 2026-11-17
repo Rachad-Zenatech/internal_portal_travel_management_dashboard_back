@@ -31,7 +31,7 @@ to find the right file.
 | .agents/code-map/services__navan.md | 3 | 6 KB |
 | .agents/code-map/services__notifications.md | 4 | 4 KB |
 | .agents/code-map/services__sabre.md | 4 | 4 KB |
-| .agents/code-map/services__shared__core.md | 7 | 5 KB |
+| .agents/code-map/services__shared__core.md | 8 | 5 KB |
 | .agents/code-map/services__shared__reference.md | 2 | 1 KB |
 | .agents/code-map/services__travel.md | 5 | 4 KB |
 | .agents/code-map/tests.md | 3 | 10 KB |

@@ -83,6 +83,9 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
 - `get_role_permission_groups` (def) L680
 - `update_role_permission_groups` (def) L685
 
+## services/shared/core/secret_config.py (18 lines) - Validated secret lookup from environment variables with no hardcoded fallbacks.
+- `require_secret` (def) L6 - Return the first configured secret meeting min_length, or raise RuntimeError.
+
 ## services/shared/core/service_security_policy.py (247 lines) - Enterprise Application Security & Scope Authorization Policy Defines the strict Application-to-Application Access Matrix (Machine-to-Mach...
 - `require_application_scope` (def) L121 - FastAPI dependency that enforces Application-Level Scope authorization.
     - `_scope_guard` (def) L126

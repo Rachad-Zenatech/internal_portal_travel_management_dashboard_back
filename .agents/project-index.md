@@ -35,7 +35,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - postgresql_db/schemas/setup_trip_schedule_schema.py (154 lines) - setup trip schedule schema (schemas)
 - postgresql_db/schemas/setup_vehicle_library_schema.py (495 lines) - setup vehicle library schema (schemas)
 - scripts/migrate_notifications.py (19 lines) - migrate notifications
-- server.py (649 lines) - server
+- server.py (647 lines) - server
 - services/ai/core/assistant_chat_service.py (254 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
 - services/ai/core/gemini_service.py (409 lines) - Ensure environment variables are loaded immediately from .env
 - services/ai/core/model_router.py (85 lines) - Model routing: picks which Gemini models a request tries first, by feature and by how demanding the request is.
@@ -71,6 +71,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - services/shared/core/cache_service.py (183 lines) - cache service (shared core)
 - services/shared/core/logging_service.py (128 lines) - Structured application logging suitable for container stdout and CloudWatch Logs.
 - services/shared/core/rbac_service.py (702 lines) - Utility for audit logging
+- services/shared/core/secret_config.py (18 lines) - Validated secret lookup from environment variables with no hardcoded fallbacks.
 - services/shared/core/service_security_policy.py (247 lines) - Enterprise Application Security & Scope Authorization Policy Defines the strict Application-to-Application Access Matrix (Machine-to-Mach...
 - services/shared/core/system_log_service.py (168 lines) - system log service (shared core)
 - services/shared/reference/airport_service.py (208 lines) - Common country code to full name mapping
