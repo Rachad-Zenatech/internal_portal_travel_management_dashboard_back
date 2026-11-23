@@ -502,6 +502,14 @@ async def record_audit_log(
         source,
         json.dumps(payload),
     )
+    from services.notifications.audit_hub_publisher import publish_audit_log_to_hub
+    publish_audit_log_to_hub(
+        action=event_type,
+        entity_type="FlightBookingSession",
+        entity_id=str(session_id),
+        actor_user_id=actor_id,
+        new_value={"source": source, **(payload if isinstance(payload, dict) else {"payload": payload})},
+    )
 
 
 def _broadcast_session_update(session_id: UUID, user_id: UUID, status: str, message: str):

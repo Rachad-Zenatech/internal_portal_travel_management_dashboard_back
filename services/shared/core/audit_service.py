@@ -24,8 +24,9 @@ async def log_audit_event(
     """
     try:
         pool = get_pool()
+        actor_name, actor_email = None, None
+        final_new = new_value if new_value is not None else changes
         async with pool.acquire() as conn:
-            final_new = new_value if new_value is not None else changes
             await conn.execute(
                 """
                 INSERT INTO audit_logs (entity_type, entity_id, action, actor_user_id, old_value, new_value, ip_address, user_agent, created_at)
@@ -40,6 +41,19 @@ async def log_audit_event(
                 ip_address,
                 user_agent
             )
+            if user_id:
+                try:
+                    u = await conn.fetchrow("SELECT full_name, email FROM users WHERE id = $1", user_id)
+                    if u:
+                        actor_name, actor_email = u["full_name"], u["email"]
+                except Exception:
+                    pass
+        from services.notifications.audit_hub_publisher import publish_audit_log_to_hub
+        publish_audit_log_to_hub(
+            action=action, entity_type=entity_type, entity_id=str(entity_id),
+            actor_user_id=user_id, actor_name=actor_name, actor_email=actor_email,
+            old_value=old_value, new_value=final_new, ip_address=ip_address, user_agent=user_agent,
+        )
     except Exception as e:
         logger.error(f"Failed to log audit event: {e}", exc_info=True)
 
