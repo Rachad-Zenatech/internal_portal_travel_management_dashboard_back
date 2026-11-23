@@ -482,34 +482,7 @@ async def submit_verification_fallback(
     return await get_booking_session(session_id, user_id)
 
 
-async def record_audit_log(
-    session_id: UUID,
-    actor_id: Optional[UUID],
-    event_type: str,
-    source: str,
-    payload: Dict[str, Any],
-):
-    await execute(
-        """
-        INSERT INTO flight_booking_audit_logs (
-            session_id, actor_id, event_type, source, payload
-        )
-        VALUES ($1, $2, $3, $4, $5)
-        """,
-        session_id,
-        actor_id,
-        event_type,
-        source,
-        json.dumps(payload),
-    )
-    from services.notifications.audit_hub_publisher import publish_audit_log_to_hub
-    publish_audit_log_to_hub(
-        action=event_type,
-        entity_type="FlightBookingSession",
-        entity_id=str(session_id),
-        actor_user_id=actor_id,
-        new_value={"source": source, **(payload if isinstance(payload, dict) else {"payload": payload})},
-    )
+from services.notifications.audit_hub_publisher import record_flight_audit_log as record_audit_log  # noqa: F401
 
 
 def _broadcast_session_update(session_id: UUID, user_id: UUID, status: str, message: str):

@@ -49,7 +49,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - services/duffel/duffel_service.py (1419 lines) - Duffel travel booking service: flights, stays (hotels) and cars.
 - services/duffel/duffel_webhook_service.py (314 lines) - Duffel webhooks + reconciliation.
 - services/flights/flight_collector_service.py (586 lines) - flight collector service (flights)
-- services/flights/flight_session_service.py (599 lines) - flight session service (flights)
+- services/flights/flight_session_service.py (572 lines) - flight session service (flights)
 - services/liteapi/liteapi_client.py (224 lines) - Async HTTP client for LiteAPI (backend-only; the API key never leaves this process).
 - services/liteapi/liteapi_service.py (527 lines) - LiteAPI hotel booking service.
 - services/liteapi/liteapi_webhook_service.py (138 lines) - LiteAPI webhook handling and reconciliation.
@@ -58,7 +58,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - services/navan/acriss_mapping.py (297 lines) - ACRISS Standard Rental Fleet Classification Service.
 - services/navan/navan_client.py (1131 lines) - Navan API Integration Client & Service.
 - services/navan/navan_service.py (2039 lines) - Navan API Integration Service.
-- services/notifications/audit_hub_publisher.py (66 lines) - Publish local audit log records to the CEO Dashboard via the RabbitMQ Message Hub.
+- services/notifications/audit_hub_publisher.py (140 lines) - Publish local audit log records to the CEO Dashboard via the RabbitMQ Message Hub.
 - services/notifications/ceo_event_publisher.py (50 lines) - Cross-application event publisher for CEO Dashboard integration.
 - services/notifications/mqtt_presence.py (283 lines) - MQTT Service Presence & Event-Driven Messaging Component for Travel Management.
 - services/notifications/notification_service.py (288 lines) - notification service (notifications)
@@ -71,7 +71,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - services/shared/core/auth_service.py (681 lines) - auth service (shared core)
 - services/shared/core/cache_service.py (183 lines) - cache service (shared core)
 - services/shared/core/logging_service.py (128 lines) - Structured application logging suitable for container stdout and CloudWatch Logs.
-- services/shared/core/rbac_service.py (717 lines) - Utility for audit logging
+- services/shared/core/rbac_service.py (693 lines) - Utility for audit logging (re-exported from audit_hub_publisher)
 - services/shared/core/secret_config.py (18 lines) - Validated secret lookup from environment variables with no hardcoded fallbacks.
 - services/shared/core/service_security_policy.py (247 lines) - Enterprise Application Security & Scope Authorization Policy Defines the strict Application-to-Application Access Matrix (Machine-to-Mach...
 - services/shared/core/system_log_service.py (168 lines) - system log service (shared core)

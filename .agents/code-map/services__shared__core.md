@@ -54,34 +54,33 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
 - `log_background_task_result` (def) L95 - Log a task that exits unexpectedly instead of losing its exception.
 - `asyncio_exception_handler` (def) L112 - Capture detached asyncio failures that would otherwise only reach stderr.
 
-## services/shared/core/rbac_service.py (717 lines) - Utility for audit logging
-- `log_audit` (def) L12
-- `get_audit_logs` (def) L39
-- `_public_user` (def) L83
-- `get_all_users` (def) L88
-- `get_user_by_id` (def) L128
-- `create_user` (def) L138
-- `update_user` (def) L196
-- `delete_user` (def) L261
-- `bulk_delete_users` (def) L294
-- `get_all_roles` (def) L350
-- `get_role_tree` (def) L360
-- `get_role_by_id` (def) L433
-- `create_role` (def) L437
-- `update_role` (def) L452
-- `delete_role` (def) L526
-- `get_user_roles` (def) L544
-- `set_user_roles` (def) L553
-- `get_role_navigation_permissions` (def) L573
-- `update_role_navigation_permissions` (def) L583
-- `get_role_mcp_tool_permissions` (def) L604
-- `update_role_mcp_tool_permissions` (def) L613
-- `log_login_activity` (def) L630
-- `get_login_activity_logs` (def) L639
-- `log_audit_action` (def) L651
-- `get_permission_modules` (def) L657
-- `get_role_permission_groups` (def) L695
-- `update_role_permission_groups` (def) L700
+## services/shared/core/rbac_service.py (693 lines) - Utility for audit logging (re-exported from audit_hub_publisher)
+- `get_audit_logs` (def) L15
+- `_public_user` (def) L59
+- `get_all_users` (def) L64
+- `get_user_by_id` (def) L104
+- `create_user` (def) L114
+- `update_user` (def) L172
+- `delete_user` (def) L237
+- `bulk_delete_users` (def) L270
+- `get_all_roles` (def) L326
+- `get_role_tree` (def) L336
+- `get_role_by_id` (def) L409
+- `create_role` (def) L413
+- `update_role` (def) L428
+- `delete_role` (def) L502
+- `get_user_roles` (def) L520
+- `set_user_roles` (def) L529
+- `get_role_navigation_permissions` (def) L549
+- `update_role_navigation_permissions` (def) L559
+- `get_role_mcp_tool_permissions` (def) L580
+- `update_role_mcp_tool_permissions` (def) L589
+- `log_login_activity` (def) L606
+- `get_login_activity_logs` (def) L615
+- `log_audit_action` (def) L627
+- `get_permission_modules` (def) L633
+- `get_role_permission_groups` (def) L671
+- `update_role_permission_groups` (def) L676
 
 ## services/shared/core/secret_config.py (18 lines) - Validated secret lookup from environment variables with no hardcoded fallbacks.
 - `require_secret` (def) L6 - Return the first configured secret meeting min_length, or raise RuntimeError.

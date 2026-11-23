@@ -4,9 +4,11 @@
 
 Each symbol shows its start line (`L<n>`); read from there to the next symbol's line, not the whole file.
 
-## services/notifications/audit_hub_publisher.py (66 lines) - Publish local audit log records to the CEO Dashboard via the RabbitMQ Message Hub.
-- `_publish_audit_log_async` (def) L15
-- `publish_audit_log_to_hub` (def) L27 - Fire-and-forget dispatch of an audit log entry to the CEO Dashboard over Message Hub.
+## services/notifications/audit_hub_publisher.py (140 lines) - Publish local audit log records to the CEO Dashboard via the RabbitMQ Message Hub.
+- `_publish_audit_log_async` (def) L17
+- `publish_audit_log_to_hub` (def) L29 - Fire-and-forget dispatch of an audit log entry to the CEO Dashboard over Message Hub.
+- `log_audit` (def) L70
+- `record_flight_audit_log` (def) L111
 
 ## services/notifications/ceo_event_publisher.py (50 lines) - Cross-application event publisher for CEO Dashboard integration.
 - `_send_event_async` (def) L19

@@ -8,32 +8,8 @@ from models.shared.rbac_model import (
     RoleNavigationPermissionCreate, RoleMcpToolPermissionCreate
 )
 
-# Utility for audit logging
-async def log_audit(conn, actor_id: Optional[UUID] = None, action: str = "", entity_type: str = "", entity_id: Any = None, old_value: dict = None, new_value: dict = None, ip: str = None, ua: str = None):
-    sql = """
-        INSERT INTO audit_logs (actor_user_id, action, entity_type, entity_id, old_value, new_value, ip_address, user_agent, created_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
-    """
-    old_json = json.dumps(old_value, default=str) if old_value else None
-    new_json = json.dumps(new_value, default=str) if new_value else None
-
-    # inet type requires string, but asyncpg handles it if passed as string
-    await conn.execute(sql, actor_id, action, entity_type, str(entity_id) if entity_id is not None else None, old_json, new_json, ip, ua)
-
-    actor_name, actor_email = None, None
-    if actor_id:
-        try:
-            u = await conn.fetchrow("SELECT full_name, email FROM users WHERE id = $1", actor_id)
-            if u:
-                actor_name, actor_email = u["full_name"], u["email"]
-        except Exception:
-            pass
-    from services.notifications.audit_hub_publisher import publish_audit_log_to_hub
-    publish_audit_log_to_hub(
-        action=action, entity_type=entity_type, entity_id=entity_id,
-        actor_user_id=actor_id, actor_name=actor_name, actor_email=actor_email,
-        old_value=old_value, new_value=new_value, ip_address=ip, user_agent=ua,
-    )
+# Utility for audit logging (re-exported from audit_hub_publisher)
+from services.notifications.audit_hub_publisher import log_audit  # noqa: F401
 
 # --- AUDIT LOGS ---
 async def get_audit_logs():

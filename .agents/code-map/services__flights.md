@@ -17,7 +17,7 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
     - `_execute_playwright_collection` (def) L147 - Runs headless browser extraction against Google Flights in a worker thread.
 - `_extract_playwright_sync` (def) L152 - Synchronously executes Playwright extraction against Google Flights.
 
-## services/flights/flight_session_service.py (599 lines) - flight session service (flights)
+## services/flights/flight_session_service.py (572 lines) - flight session service (flights)
 - `save_flight_option` (def) L24
 - `get_saved_options` (def) L60
 - `parse_flight_datetime` (def) L77 - Robustly parses flight datetime strings into timezone-aware datetime.
@@ -26,8 +26,7 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
 - `get_recent_sessions` (def) L280
 - `record_session_event` (def) L294 - Processes extension telemetry and updates session status.
 - `submit_verification_fallback` (def) L397 - Manual verification fallback when extension is absent or unsupported.
-- `record_audit_log` (def) L485
-- `_broadcast_session_update` (def) L515 - Pushes SSE update to active clients using broadcaster.
-- `_format_session_dict` (def) L536
-- `record_activity_events` (def) L553 - Stores a batch of Flight Explorer user actions in one statement (no per-row queries).
-- `get_activity_events` (def) L581 - Newest-first activity for the user, optionally restricted to one explorer visit.
+- `_broadcast_session_update` (def) L488 - Pushes SSE update to active clients using broadcaster.
+- `_format_session_dict` (def) L509
+- `record_activity_events` (def) L526 - Stores a batch of Flight Explorer user actions in one statement (no per-row queries).
+- `get_activity_events` (def) L554 - Newest-first activity for the user, optionally restricted to one explorer visit.
