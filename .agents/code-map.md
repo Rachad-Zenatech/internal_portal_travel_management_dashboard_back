@@ -34,7 +34,6 @@ to find the right file.
 | .agents/code-map/services__shared__core.md | 8 | 5 KB |
 | .agents/code-map/services__shared__reference.md | 2 | 1 KB |
 | .agents/code-map/services__travel.md | 5 | 4 KB |
-| .agents/code-map/tests.md | 3 | 10 KB |
 | .agents/code-map/tools__duffel.md | 1 | 2 KB |
 | .agents/code-map/tools__flights.md | 1 | 2 KB |
 | .agents/code-map/tools__liteapi.md | 1 | 1 KB |

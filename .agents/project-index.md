@@ -82,9 +82,6 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - services/travel/receipt_extractor.py (789 lines) - services/travel/receipt_extractor.py Intelligent Receipt & Invoice Extraction Engine for Travel Management.
 - services/travel/travel_service.py (1514 lines) - travel service (travel)
 - services/travel/visibility_service.py (49 lines) - Role-aware data visibility for travel endpoints.
-- tests/test_duffel_integration.py (892 lines) - Tests for the Duffel travel booking integration.
-- tests/test_navan_integration.py (259 lines) - Unit tests for Navan Travel & Expense API Integration.
-- tests/test_sabre_integration.py (617 lines) - Tests for the Sabre sandbox integration.
 - tools/duffel/duffel_router.py (186 lines) - FastAPI router for the Duffel travel booking module (flights, hotels/stays, rental cars).
 - tools/flights/flight_router.py (202 lines) - flight router (flights)
 - tools/liteapi/liteapi_router.py (96 lines) - FastAPI router for the LiteAPI travel booking module (hotels first).
