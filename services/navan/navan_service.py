@@ -10,7 +10,7 @@ import time
 import logging
 import asyncio
 from datetime import datetime, timezone, timedelta
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Union
 from uuid import UUID, uuid4
 
 import httpx
