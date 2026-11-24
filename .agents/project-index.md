@@ -39,7 +39,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - services/ai/core/assistant_chat_service.py (254 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
 - services/ai/core/bedrock_service.py (434 lines) - AWS Bedrock AI Service Adapter.
 - services/ai/core/gemini_service.py (409 lines) - Ensure environment variables are loaded immediately from .env
-- services/ai/core/model_router.py (120 lines) - Model routing: picks the cheapest suitable model for easy work, and stronger models when needed.
+- services/ai/core/model_router.py (121 lines) - Model routing: picks the cheapest suitable model for easy work, and stronger models when needed.
 - services/ai/core/ollama_service.py (641 lines) - City to IATA code mapping
 - services/ai/core/semantic_cache.py (205 lines) - Semantic cache: reuses an earlier AI answer when a new question means the same thing, so repeated questions don't spend Gemini quota.
 - services/ai/observability/ai_guardrails.py (249 lines) - AI guardrails: screening what goes into the model and redacting personal data from what comes out.
