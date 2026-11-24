@@ -36,15 +36,16 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - postgresql_db/schemas/setup_vehicle_library_schema.py (495 lines) - setup vehicle library schema (schemas)
 - scripts/migrate_notifications.py (19 lines) - migrate notifications
 - server.py (647 lines) - server
-- services/ai/core/assistant_chat_service.py (254 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
-- services/ai/core/bedrock_service.py (434 lines) - AWS Bedrock AI Service Adapter.
-- services/ai/core/gemini_service.py (409 lines) - Ensure environment variables are loaded immediately from .env
+- services/ai/core/assistant_chat_service.py (258 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
+- services/ai/core/bedrock_service.py (448 lines) - AWS Bedrock AI Service Adapter.
+- services/ai/core/gemini_service.py (467 lines) - Ensure environment variables are loaded immediately from .env
 - services/ai/core/model_router.py (121 lines) - Model routing: picks the cheapest suitable model for easy work, and stronger models when needed.
 - services/ai/core/ollama_service.py (641 lines) - City to IATA code mapping
 - services/ai/core/semantic_cache.py (205 lines) - Semantic cache: reuses an earlier AI answer when a new question means the same thing, so repeated questions don't spend Gemini quota.
 - services/ai/observability/ai_guardrails.py (249 lines) - AI guardrails: screening what goes into the model and redacting personal data from what comes out.
 - services/ai/observability/ai_health.py (105 lines) - Whether the AI (Gemini) is working right now, for the banner every signed-in user sees when it isn't.
-- services/ai/observability/ai_observability.py (398 lines) - AI observability: a trace span for every model call, embedding, retrieval, cache lookup, guard check and tool call, plus a prompt log of ...
+- services/ai/observability/ai_observability.py (425 lines) - AI observability: a trace span for every model call, embedding, retrieval, cache lookup, guard check and tool call, plus a prompt log of ...
+- services/ai/observability/ai_overview_service.py (321 lines) - Combined AI health, feature-to-core mapping, and usage overview for System & Security.
 - services/ai/observability/ai_usage_service.py (141 lines) - AI Usage Limits Caps how often Gemini runs, so one person (or a stuck loop) can't use up the provider quota or run up cost.
 - services/duffel/duffel_client.py (292 lines) - Async HTTP client for the Duffel API (backend-only; the access token never leaves this process).
 - services/duffel/duffel_mapping.py (590 lines) - Pure mapping helpers: Duffel payloads -> application-owned shapes.
@@ -94,7 +95,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - tools/sabre/sabre_router.py (90 lines) - FastAPI router for the Sabre sandbox integration (flight search + bookings).
 - tools/shared/auth_router.py (433 lines) - auth router (shared)
 - tools/shared/log_router.py (169 lines) - log router (shared)
-- tools/shared/observability.py (70 lines) - observability (shared)
+- tools/shared/observability.py (90 lines) - observability (shared)
 - tools/shared/rbac_router.py (204 lines) - rbac router (shared)
 - tools/shared/search.py (177 lines) - Static system pages for quick navigation search with explicit permission codes
 - tools/travel/travel_router.py (2739 lines) - Clean Travel Router.
