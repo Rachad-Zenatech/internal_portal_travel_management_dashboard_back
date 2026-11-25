@@ -463,3 +463,20 @@ def get_bedrock_client() -> BedrockClientAdapter:
 def get_ai_client() -> Any:
     """Return Bedrock client if enabled, else None."""
     return get_bedrock_client() if is_bedrock_enabled() else None
+
+
+async def generate_content_with_fallback(
+    client: Any = None,
+    contents: Any = None,
+    config: Any = None,
+    models: Optional[List[str]] = None,
+    **kwargs: Any,
+) -> Any:
+    """Call Bedrock generate_content using the configured profile/model."""
+    active_client = client or get_ai_client()
+    if active_client is None:
+        raise RuntimeError("AWS Bedrock is not configured.")
+    model = (models[0] if models else None) or get_bedrock_profile_id() or DEFAULT_CHEAP_MODEL
+    return await active_client.aio.models.generate_content(
+        model=model, contents=contents, config=config, **kwargs
+    )

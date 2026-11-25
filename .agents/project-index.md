@@ -38,7 +38,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - server.py (647 lines) - server
 - services/ai/core/ai_types.py (92 lines) - Native AI request/content DTOs replacing google.genai.types for AWS Bedrock.
 - services/ai/core/assistant_chat_service.py (258 lines) - Assistant chat: answers questions about the portal, streamed as SSE.
-- services/ai/core/bedrock_service.py (466 lines) - AWS Bedrock AI Service Adapter.
+- services/ai/core/bedrock_service.py (483 lines) - AWS Bedrock AI Service Adapter.
 - services/ai/core/gemini_service.py (467 lines) - Ensure environment variables are loaded immediately from .env
 - services/ai/core/model_router.py (121 lines) - Model routing: picks the cheapest suitable model for easy work, and stronger models when needed.
 - services/ai/core/ollama_service.py (641 lines) - City to IATA code mapping

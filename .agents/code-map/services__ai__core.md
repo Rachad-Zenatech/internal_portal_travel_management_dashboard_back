@@ -35,7 +35,7 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
 - `_stream_round` (def) L132 - One model turn, streamed.
 - `stream` (def) L190 - The SSE events for a prepared chat.
 
-## services/ai/core/bedrock_service.py (466 lines) - AWS Bedrock AI Service Adapter.
+## services/ai/core/bedrock_service.py (483 lines) - AWS Bedrock AI Service Adapter.
 - `is_expensive_model` (def) L27
 - `get_bedrock_cheap_model` (def) L34
 - `get_bedrock_heavy_model` (def) L44
@@ -79,6 +79,7 @@ Each symbol shows its start line (`L<n>`); read from there to the next symbol's 
     - `get_boto_client` (def) L437
 - `get_bedrock_client` (def) L456
 - `get_ai_client` (def) L463 - Return Bedrock client if enabled, else None.
+- `generate_content_with_fallback` (def) L468 - Call Bedrock generate_content using the configured profile/model.
 
 ## services/ai/core/gemini_service.py (467 lines) - Ensure environment variables are loaded immediately from .env
 - `without_retired` (def) L62 - Return models that are not retired, preserving order (or original list if all are retired).
