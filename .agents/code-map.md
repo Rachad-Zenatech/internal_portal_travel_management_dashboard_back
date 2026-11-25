@@ -22,7 +22,7 @@ to find the right file.
 | .agents/code-map/postgresql_db.md | 2 | 2 KB |
 | .agents/code-map/postgresql_db__schemas.md | 15 | 3 KB |
 | .agents/code-map/scripts.md | 1 | 1 KB |
-| .agents/code-map/services__ai__core.md | 6 | 7 KB |
+| .agents/code-map/services__ai__core.md | 7 | 7 KB |
 | .agents/code-map/services__ai__observability.md | 5 | 4 KB |
 | .agents/code-map/services__duffel.md | 4 | 7 KB |
 | .agents/code-map/services__flights.md | 2 | 2 KB |

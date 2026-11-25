@@ -4,18 +4,18 @@
 
 Each symbol shows its start line (`L<n>`); read from there to the next symbol's line, not the whole file.
 
-## mcp_tools/__init__.py (269 lines) - mcp_tools/__init__.py
-- `tool_code` (def) L46
-- `_normalize_ai_model_name` (def) L54
-- `_ai_model_candidates` (def) L58
-- `generate_with_fallback` (def) L75 - Call Gemini with retries and progressive model fallback, then llama4:latest if no quota.
-- `generate_stream_with_fallback` (def) L109 - Stream Gemini response with fallback handling, switching to llama4:latest if no quota.
-- `register_all` (def) L145 - Register every tool and prompt with the given FastMCP instance.
-- `allowed_tool_names` (def) L162 - The registered tools this person's roles allow (all of them for super admins).
-- `run_tool` (def) L176 - Run a tool for a person: RBAC check, traced, output PII-redacted.
-- `ask_gemini_stream` (def) L202 - Stream response from Gemini model for AI Chat interface.
-- `ask_gemini` (def) L234 - Convenience synchronous-like wrapper for non-streaming Gemini calls.
-- `sync_mcp_tools_to_vector_db` (def) L242 - Sync registered tools to PostgreSQL mcp_tools table (one batch statement).
+## mcp_tools/__init__.py (266 lines) - mcp_tools/__init__.py
+- `tool_code` (def) L44
+- `_normalize_ai_model_name` (def) L51
+- `_ai_model_candidates` (def) L55
+- `generate_with_fallback` (def) L72 - Call Gemini with retries and progressive model fallback, then llama4:latest if no quota.
+- `generate_stream_with_fallback` (def) L106 - Stream Gemini response with fallback handling, switching to llama4:latest if no quota.
+- `register_all` (def) L142 - Register every tool and prompt with the given FastMCP instance.
+- `allowed_tool_names` (def) L159 - The registered tools this person's roles allow (all of them for super admins).
+- `run_tool` (def) L173 - Run a tool for a person: RBAC check, traced, output PII-redacted.
+- `ask_gemini_stream` (def) L199 - Stream response from Gemini model for AI Chat interface.
+- `ask_gemini` (def) L231 - Convenience synchronous-like wrapper for non-streaming Gemini calls.
+- `sync_mcp_tools_to_vector_db` (def) L239 - Sync registered tools to PostgreSQL mcp_tools table (one batch statement).
 
 ## mcp_tools/middleware.py (84 lines) - Access control, tracing and output redaction for MCP clients calling tools through /mcp.
 - `_signed_in_user` (def) L24

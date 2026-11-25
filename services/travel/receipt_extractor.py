@@ -288,7 +288,7 @@ async def extract_receipt_data(
     # 1. Primary AI Model: Gemini 2.5 Flash Vision / Reasoning
     gemini_result = None
     try:
-        from mcp_tools import gemini_client
+        from services.ai.core.bedrock_service import get_ai_client; gemini_client = get_ai_client()
         if gemini_client:
             gemini_result = await _extract_with_gemini(
                 gemini_client,
@@ -359,7 +359,7 @@ async def _extract_with_gemini(
     extracted_text: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """Calls Gemini 2.5 Flash Vision to extract receipt JSON schema from images or PDFs."""
-    from google.genai import types
+    from services.ai.core import ai_types as types
 
     prompt = f"""
 You are an expert corporate travel & expense receipt auditor.
@@ -416,7 +416,7 @@ Return ONLY valid raw JSON without any markdown formatting or code blocks.
             contents.append(types.Part.from_bytes(data=file_bytes, mime_type=mime_type))
         contents.append(prompt)
 
-        from services.ai.core.gemini_service import generate_content_with_fallback
+        from services.ai.core.bedrock_service import generate_content_with_fallback
         response = await generate_content_with_fallback(
             client=client,
             contents=contents,
@@ -673,9 +673,9 @@ async def ai_refine_receipt_data(
 
     # Try Gemini 2.5 Flash if available
     try:
-        from mcp_tools import gemini_client
+        from services.ai.core.bedrock_service import get_ai_client; gemini_client = get_ai_client()
         if gemini_client and raw_text and len(raw_text.strip()) > 10:
-            from google.genai import types
+            from services.ai.core import ai_types as types
             context_info = f"Current extracted values:\n{json.dumps(parsed, indent=2)}\nRaw OCR text:\n{raw_text[:3000]}\n"
             prompt = f"""
 You are an expert expense auditor AI model.
@@ -718,7 +718,7 @@ RULES:
 4. Extract 'receipt_number' from Order #, Ref #, Check #, or Invoice #.
 Return ONLY valid JSON without markdown fences.
 """
-            from services.ai.core.gemini_service import generate_content_with_fallback
+            from services.ai.core.bedrock_service import generate_content_with_fallback
             response = await generate_content_with_fallback(
                 client=gemini_client,
                 contents=[prompt],
