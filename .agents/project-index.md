@@ -71,6 +71,7 @@ For function and route definitions with their line numbers, grep `.agents/code-m
 - services/sabre/sabre_client.py (252 lines) - Async HTTP client for the Sabre REST APIs, CERT (sandbox) environment only.
 - services/sabre/sabre_flight_mapper.py (147 lines) - Maps Sabre Bargain Finder Max (v5 grouped response) into application-owned flight offers.
 - services/sabre/sabre_service.py (662 lines) - Sabre sandbox (CERT) service: lookups, flight search and bookings.
+- services/shared/cookie_origin_protection.py (39 lines) - Reject cross-origin state-changing requests carrying a browser session.
 - services/shared/core/audit_service.py (199 lines) - audit service (shared core)
 - services/shared/core/auth_service.py (681 lines) - auth service (shared core)
 - services/shared/core/cache_service.py (183 lines) - cache service (shared core)
