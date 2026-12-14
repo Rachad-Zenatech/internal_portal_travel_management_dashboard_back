@@ -114,7 +114,15 @@ When investigating or fixing a bug, crash, or broken behavior:
 - **Trace the full callback and data-flow chain:** Follow every callback, event handler, API call, and response/error path end-to-end (UI -> callback/handler -> hook/service -> API/backend -> state/render) to confirm where the failure actually originates and ensure the fix is applied at the root cause rather than a partial symptom.
 - **Verify the fix end-to-end:** Confirm the callback/flow succeeds after the edit (including build, typecheck, and targeted runtime/API verification) before concluding.
 
-### 0.6 Verification
+#### 0.5.3 AI Feature Registration (AI Status & Usage)
+
+Whenever AI (cloud LLM, embeddings, or local ML/vision/OCR/speech) is added for a new feature or item in a project:
+- Register the new AI feature and its core engine in the project's **AI Status & Usage** overview/health catalog (e.g., _FEATURE_CATALOG, _CORE_LABELS, and _probe_local_cores in i_overview_service.py, or the project's equivalent).
+- Instrument the AI calls with the project's observability/usage tracking (e.g., i_observability.span(...) / i_usage_service) so calls, errors, latency, and health appear automatically in **AI Status & Usage**.
+
+---
+
+## 0.6 Verification
 
 - Run targeted checks for modified endpoints.
 - Run `py_compile` for touched backend files.
@@ -141,3 +149,10 @@ Provide a concise report containing:
 - Outstanding issues.
 
 Do not produce lengthy explanations unless requested.
+
+## Modular Architecture (Single-Responsibility Design)
+- Design by **cohesive domain responsibility**, not arbitrary line counts: each module owns one clear job (e.g., transport/event capture vs. configuration/registry vs. business logic/handlers vs. persistence/queries vs. UI presentation).
+- Never pile unrelated sub-features into one "god" module (e.g., an input/Auth/AI module should separate config, provider client, domain handlers, and storage rather than bundling every capability into one file).
+- Keep entrypoints, routers, and page components as **thin orchestrators** that compose focused feature modules and expose clean barrel/re-export interfaces so callers stay decoupled.
+- When extending an existing module with a distinct capability, create a dedicated submodule alongside it instead of appending to an already multi-purpose file.
+- Before finishing or pushing, run `node .agents/check_file_sizes.mjs` (if present); if any file fails, refactor along true single-responsibility boundaries with clean re-exports (never add to `file_size_baseline.json`), regenerate `.agents/code-map` via `node .agents/gen_code_map.mjs`, and re-run `node .agents/check_file_sizes.mjs` until it passes.
