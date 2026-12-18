@@ -134,3 +134,9 @@ Provide a concise report containing:
 - Outstanding issues.
 
 Do not produce lengthy explanations unless requested.
+
+## No Hardcoded Lookups, Scores, or Static Lists (Link Live Features Automatically)
+- **Link existing live features automatically across the entire codebase:** Before writing any hardcoded list, lookup map, tier table, status/category set, threshold, setting, or static fallback, check `.agents/project-index.md` for an existing live table, registry, config, or service anywhere in the project and connect to it as the single source of truth. Never hardcode data that already belongs to a live feature or admin-managed UI.
+- **Compute all scores, metrics, and derived values dynamically:** Never hardcode placeholder numbers, static sub-scores, or constant defaults that ignore real database state or diverge from the displayed formula.
+- **Prefer existing AI/ML structured outputs over brittle keyword regexes:** When a workflow already calls an LLM or ML model, add structured fields to that existing call instead of piling on hardcoded keyword/phrase regexes; keep regexes only for exact literal codes/identifiers or offline fallback.
+- **Re-verify after rebase/merge:** Always run `node .agents/check_file_sizes.mjs` after any `git pull --rebase` or merge before pushing.

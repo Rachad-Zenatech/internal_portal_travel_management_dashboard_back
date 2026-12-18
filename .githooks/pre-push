@@ -1,0 +1,8 @@
+#!/bin/sh
+# Before each push (including after rebase/merge): verify code size limits so CI never fails.
+if command -v node >/dev/null 2>&1; then
+  if [ -f .agents/check_file_sizes.mjs ]; then
+    node .agents/check_file_sizes.mjs || { echo "Push blocked: fix code size violations before pushing."; exit 1; }
+  fi
+fi
+exit 0
